@@ -19,6 +19,8 @@ export interface Tower {
   wire: string | null;
   project: string | null;
   specs: Spec[];
+  /** the original sheet of the typical series album (cleaned scan), when one was found */
+  orig?: { src: string; w: number; h: number; series: string; title: string; url: string };
 }
 
 export const towers = raw as unknown as Tower[];

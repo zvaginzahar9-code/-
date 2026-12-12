@@ -485,5 +485,9 @@ for cid, ctitle, groups in CATEGORIES:
 
 json.dump({"source": "zavsk.ru", "categories": out_cats}, open(os.path.join(SITE, "src", "data", "products.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 open(os.path.join(Z, "to_trace.txt"), "w", encoding="utf-8").write("\n".join(sorted(used_images)))
+# marks with no drawing anywhere: an illustration of their product type (scripts/type_photos.py)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import type_photos  # noqa: E402
+type_photos.apply()
 total = sum(len(g["items"]) for c in out_cats for g in c["groups"])
 print("items", total, "drawings to redraw", len(used_images))

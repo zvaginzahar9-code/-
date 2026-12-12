@@ -18,8 +18,11 @@ export interface Item {
   draw: string | null;
   /** the drawing is the scheme of the whole series (shared by several marks) */
   series: boolean;
-  /** "scheme": a drawing redrawn 1:1; "picture": the product redrawn from its photo/3D model */
-  drawKind?: 'scheme' | 'picture' | 'sheet' | null;
+  /**
+   * "scheme": a drawing redrawn 1:1; "sheet": the original sheet of a typical series album;
+   * "photo": no drawing anywhere: an illustration of the product type (scripts/type_photos.py)
+   */
+  drawKind?: 'scheme' | 'sheet' | 'photo' | null;
   /** "<base>+N" marks: the sheet is the base pole's (the same pole on a stand) */
   base?: string;
   /** for drawKind "sheet": the typical series album the sheet comes from */
@@ -41,8 +44,8 @@ const PAGE = 48;
 const state = { cat: categories[0].id, group: '', q: '', limit: PAGE };
 let list: Entry[] = [];
 
-// typical-series sheets are cleaned scans (raster); everything else is a vector redraw
-const drawSrc = (it: Item) => `products/${it.draw}.${it.drawKind === 'sheet' ? 'webp' : 'svg'}`;
+// typical-series sheets and type illustrations are raster; everything else is a vector redraw
+const drawSrc = (it: Item) => `products/${it.draw}.${it.drawKind === 'sheet' || it.drawKind === 'photo' ? 'webp' : 'svg'}`;
 /** light raster preview of the same drawing for the cards (scripts/thumbs.cjs) */
 const thumbSrc = (it: Item) => `products/${it.draw}-s.webp`;
 const num = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
@@ -265,7 +268,7 @@ function fill(e: Entry) {
   if (it.draw) {
     img.hidden = false;
     img.src = drawSrc(it);
-    img.alt = `Схема: ${it.name}`;
+    img.alt = it.drawKind === 'photo' ? `Внешний вид: ${it.name}` : `Схема: ${it.name}`;
   } else {
     img.hidden = true;
     img.removeAttribute('src');
@@ -276,15 +279,24 @@ function fill(e: Entry) {
   // one scheme is shown for the whole series: say so, so its figures are not read as this mark's
   cap.textContent = !it.draw
     ? ''
+    : it.drawKind === 'photo'
+      ? 'Иллюстрация: так выглядит изделие этого типа. Размеры и исполнение этой марки — в таблице или по запросу'
     : it.base
       ? `Лист опоры ${it.base}: эта марка — та же опора на подставке`
     : it.drawKind === 'sheet' && it.sheet
       ? `Лист типовой серии ${it.sheet.series}${sheetName(it.sheet.title) ? ` — ${sheetName(it.sheet.title)}` : ''}`
-      : it.drawKind === 'picture'
-      ? 'Изображение изделия, перерисованное с его фотографии или 3D-модели; это не чертёж'
       : it.series
         ? 'Схема серии: на ней одна из марок. Размеры этой марки — в таблице или по запросу'
         : '';
+  // a whole scanned sheet is dense: it can be opened at full size
+  if (it.draw && it.drawKind === 'sheet') {
+    const a = document.createElement('a');
+    a.href = drawSrc(it);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = 'Открыть лист целиком';
+    cap.append(' ', a);
+  }
   $('[data-isheet-pos]', s)!.textContent = `${order.indexOf(e) + 1} / ${order.length}`;
 }
 

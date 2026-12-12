@@ -24,13 +24,19 @@ const listeners: ((slug: string | null) => void)[] = [];
 export const onSheetChange = (cb: (slug: string | null) => void) => listeners.push(cb);
 const emit = (s: string | null) => listeners.forEach(cb => cb(s));
 
+/** The original album sheet when there is one, else the scheme; the tower box of a whole sheet is the sheet. */
+const figOf = (t: Tower) => (t.orig ? { w: t.orig.w, h: t.orig.h, tower: [0, 0, t.orig.w, t.orig.h] as [number, number, number, number] } : t.draw);
+/** "3078тм-111 Промежуточные опоры 110 кВ П110-1… Монтажная схема" → shown as the sheet's caption */
+const origCaption = (t: Tower) => `Оригинальный лист типового проекта ${t.orig!.series}, ${t.orig!.title.split(' ')[0]}`;
+
 /** Fits the 1:1 drawing (with all its dimensions) into the left panel. */
 function layoutFigure(t: Tower) {
   const draw = $('[data-sheet-draw]')!;
   const fig = $('[data-sheet-fig]')!;
   const r = draw.getBoundingClientRect();
-  const d = t.draw;
-  const s = Math.min((r.height * 0.9) / d.h, (r.width * 0.9) / d.w);
+  const d = figOf(t);
+  const k = t.orig ? 0.84 : 0.9; // room for the caption under a whole sheet
+  const s = Math.min((r.height * k) / d.h, (r.width * 0.92) / d.w);
   fig.style.width = `${d.w * s}px`;
   fig.style.height = `${d.h * s}px`;
   const [x0, y0, x1, y1] = d.tower;
@@ -44,10 +50,19 @@ function fill(t: Tower) {
   $('[data-sheet-mark]')!.textContent = t.mark;
   $('[data-sheet-bg]')!.textContent = t.mark;
   const img = $<HTMLImageElement>('[data-sheet-img]')!;
-  img.src = t.svg;
-  img.alt = `Чертёж опоры ${t.mark} с размерами`;
-  img.width = t.draw.w;
-  img.height = t.draw.h;
+  const f = figOf(t);
+  img.src = t.orig ? t.orig.src : t.svg;
+  img.alt = t.orig ? `Монтажная схема опоры ${t.mark} — лист типового проекта ${t.orig.series}` : `Чертёж опоры ${t.mark} с размерами`;
+  img.width = f.w;
+  img.height = f.h;
+  $('[data-sheet-fig]')!.classList.toggle('is-orig', !!t.orig);
+  const cap = $('[data-sheet-cap]')!;
+  cap.hidden = !t.orig;
+  if (t.orig) {
+    $('[data-sheet-cap-text]')!.textContent = origCaption(t);
+    cap.title = t.orig.title;
+    $<HTMLAnchorElement>('[data-sheet-full]')!.href = t.orig.src;
+  }
   const keys: [string, string][] = [
     [fmt(t.H), 'Высота опоры H, м'],
     [t.mass == null ? '—' : t.mass.toLocaleString('ru-RU'), 'Масса с цинком, кг'],

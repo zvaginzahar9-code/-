@@ -1,0 +1,75 @@
+/* Winter at the foot of the page (src/season/winter.ts) */
+.ftr--winter { position: relative; }
+/* room above the word for the trees and snowmen, so they do not cover the contacts */
+/* in winter the name is a poster across the whole width: capitals in one line, fitted to the width
+   and stretched upward (src/ui/wordmark.ts), a little brighter to hold the garland and the snow */
+.ftr--winter .ftr__word { position: relative; z-index: 1; font-size: 11vw; line-height: 0.74; letter-spacing: -0.04em; font-weight: 700; text-transform: uppercase;
+  color: color-mix(in srgb, var(--paper) 17%, transparent); margin-top: 48px; margin-bottom: 0.06em; transform-origin: 50% 0; }
+
+.wtr-scene { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.wtr-snow, .wtr-garland { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wtr-snow { z-index: 3; }
+.wtr-garland { z-index: 1; overflow: visible; }
+
+.wtr-wire path { fill: none; stroke: color-mix(in srgb, var(--paper) 16%, transparent); stroke-width: 1; }
+.wtr-bulb circle:not(.wtr-bulb__glow) { fill: var(--signal); }
+.wtr-bulb--w circle:not(.wtr-bulb__glow) { fill: #fff4d6; }
+.wtr-bulb__glow { fill: var(--signal); opacity: 0.28; filter: blur(4px); }
+.wtr-bulb--w .wtr-bulb__glow { fill: #fff4d6; }
+.wtr-bulb { animation: wtr-twinkle 3s ease-in-out var(--d) infinite; }
+@keyframes wtr-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* a click on a tree sends a wave of light along the letters */
+.wtr-garland.is-wave .wtr-bulb { animation: wtr-wave 0.5s ease-out calc(var(--i) * 0.035s) 2, wtr-twinkle 3s ease-in-out var(--d) infinite; }
+@keyframes wtr-wave { 50% { opacity: 1; transform: scale(1.8); } }
+.wtr-bulb { transform-box: fill-box; transform-origin: center; }
+
+.wtr-ground { position: absolute; left: 0; right: 0; bottom: 0; height: clamp(10px, 1vw, 18px); z-index: 2; width: 100%; }
+.wtr-ground path { fill: url(#wtr-drift); }
+
+.wtr-side { position: absolute; bottom: 0; display: flex; align-items: flex-end; z-index: 4; }
+.wtr-side--l { left: calc(var(--gutter) * 0.4); }
+/* clear of the assistant button in the corner */
+.wtr-side--r { right: calc(var(--gutter) + 150px); }
+
+.wtr-man, .wtr-tree { all: unset; position: relative; display: block; pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.wtr-man img, .wtr-tree img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; filter: drop-shadow(0 10px 14px rgb(0 0 0 / 0.35)); }
+
+.wtr-man { --tilt: 0deg; --ex: 0px; --ey: 0px; transform-origin: 50% 100%; transform: rotate(var(--tilt)); transition: transform 0.6s var(--ease-out); }
+.wtr-man--big { width: clamp(90px, 14vw, 280px); margin-right: -1.5vw; }
+.wtr-man--small { width: clamp(66px, 10vw, 200px); margin-left: -2vw; }
+.wtr-man--flip img { transform: scaleX(-1); }
+
+.wtr-eye { position: absolute; top: var(--top); width: var(--size); aspect-ratio: 1 / 1.15; translate: calc(-50% + var(--ex)) calc(-50% + var(--ey)); border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #fff 0 13%, #4a4a4a 16%, #1a1a1a 55%, #0b0b0b 100%);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.35); transition: translate 0.25s var(--ease-out), scale 0.08s; }
+.wtr-man.is-blink .wtr-eye { scale: 1 0.12; }
+
+.wtr-man.is-hop { animation: wtr-hop 0.7s var(--ease-out); }
+@keyframes wtr-hop {
+  0% { transform: rotate(var(--tilt)) scale(1, 1); }
+  15% { transform: rotate(var(--tilt)) scale(1.08, 0.9); }
+  45% { transform: rotate(var(--tilt)) translateY(-18%) scale(0.96, 1.05); }
+  75% { transform: rotate(var(--tilt)) translateY(0) scale(1.05, 0.95); }
+  100% { transform: rotate(var(--tilt)) scale(1, 1); }
+}
+
+.wtr-tree { transform-origin: 50% 96%; }
+.wtr-tree--big { width: clamp(84px, 12.5vw, 250px); }
+.wtr-tree--small { width: clamp(58px, 8.6vw, 170px); }
+.wtr-tree.is-shake { animation: wtr-shake 0.9s var(--ease-out); }
+@keyframes wtr-shake { 0% { rotate: 0deg; } 15% { rotate: -4deg; } 35% { rotate: 3deg; } 55% { rotate: -1.6deg; } 75% { rotate: 0.8deg; } 100% { rotate: 0deg; } }
+
+.wtr-sparks { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s; }
+.wtr-tree.is-lit .wtr-sparks { opacity: 1; }
+.wtr-tree.is-lit img { filter: drop-shadow(0 10px 14px rgb(0 0 0 / 0.35)) drop-shadow(0 0 18px color-mix(in srgb, var(--signal) 45%, transparent)) brightness(1.08); }
+.wtr-sparks i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #fff8dc; box-shadow: 0 0 8px 3px color-mix(in srgb, var(--signal) 80%, transparent); animation: wtr-twinkle 1.4s ease-in-out var(--d) infinite; }
+
+@media (max-width: 700px) {
+  .wtr-side--r { right: calc(var(--gutter) * 0.4); }
+  .wtr-man--small, .wtr-tree--small { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wtr-bulb, .wtr-sparks i { animation: none !important; }
+  .wtr-man, .wtr-tree { transition: none; animation: none !important; }
+}

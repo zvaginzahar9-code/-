@@ -5,6 +5,7 @@ import { initWires } from './ui/wires';
 import { initHeader, initCursor, initWords, initCounters, initSynergy, initFilm, initProducts } from './ui/sections';
 import { initZinc } from './ui/zinc';
 import { initForm } from './ui/form';
+import { initSeason } from './season/season';
 import { $, whenNear } from './core/env';
 import { initAssistant } from './assistant/launcher';
 import { lang, loadData, loadUi, switchLang, translateDom, type SiteLang } from './i18n/i18n';
@@ -86,6 +87,7 @@ function boot() {
   initForm();
   initWires();
   initCursor();
+  initSeason();
   initAssistant(() => loadCatalog(), () => loadItems());
 
   // layout settles after fonts load; recompute trigger positions once

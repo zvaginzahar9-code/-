@@ -1,4 +1,5 @@
 import { $ } from '../core/env';
+import { t } from '../i18n/i18n';
 
 /**
  * Request form. When the server can deliver requests (/api/lead: the sales department's
@@ -32,26 +33,26 @@ export function initForm() {
       ok &&= !bad;
     }
     if (!ok) {
-      status.textContent = 'Укажите имя и телефон — по ним мы свяжемся с вами.';
+      status.textContent = t('Укажите имя и телефон — по ним мы свяжемся с вами.');
       return;
     }
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const text = `Запрос расчёта поставки\nИмя: ${data.name}\nКомпания: ${data.company || '—'}\nТелефон: ${data.phone}\n${data.message ? 'Задача: ' + data.message : ''}`;
+    const text = `${t('Запрос расчёта поставки')}\n${t('Имя')}: ${data.name}\n${t('Компания')}: ${data.company || '—'}\n${t('Телефон')}: ${data.phone}\n${data.message ? `${t('Задача')}: ${data.message}` : ''}`;
     const endpoint = await deliveryEndpoint(form);
     if (endpoint) {
-      status.textContent = 'Отправляем…';
+      status.textContent = t('Отправляем…');
       const submit = form.querySelector<HTMLButtonElement>('[type="submit"]');
       if (submit) submit.disabled = true;
       try {
         const body = { ...data, source: form.dataset.source ?? 'form', page: location.href };
         const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (!r.ok) throw new Error(String(r.status));
-        status.textContent = 'Запрос отправлен. Мы свяжемся с вами по указанному телефону.';
+        status.textContent = t('Запрос отправлен. Мы свяжемся с вами по указанному телефону.');
         form.reset();
         delete form.dataset.source;
         return;
       } catch {
-        status.textContent = 'Не удалось отправить запрос. Позвоните нам или скопируйте текст запроса.';
+        status.textContent = t('Не удалось отправить запрос. Позвоните нам или скопируйте текст запроса.');
       } finally {
         if (submit) submit.disabled = false;
       }
@@ -59,26 +60,26 @@ export function initForm() {
     status.innerHTML = '';
     const call = document.createElement('a');
     call.href = `tel:${PHONE}`;
-    call.textContent = 'Позвонить +7 777 684 60 70';
+    call.textContent = t('Позвонить {phone}', { phone: '+7 777 684 60 70' });
     const copy = document.createElement('button');
     copy.type = 'button';
-    copy.textContent = 'скопировать текст запроса';
+    copy.textContent = t('скопировать текст запроса');
     copy.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(text);
-        copy.textContent = 'текст скопирован';
+        copy.textContent = t('текст скопирован');
       } catch {
-        copy.textContent = 'не удалось скопировать';
+        copy.textContent = t('не удалось скопировать');
       }
     });
-    status.append('Запрос подготовлен. ', call, ' или ', copy, '.');
+    status.append(`${t('Запрос подготовлен.')} `, call, ` ${t('или')} `, copy, '.');
   });
 }
 
 /** Prefill the request with marks chosen in the catalogue (towers by default). */
-export function prefillRequest(marks: string[], label = 'Опоры') {
+export function prefillRequest(marks: string[], label = t('Опоры')) {
   const ta = $<HTMLTextAreaElement>('[data-form-message]');
   if (!ta) return;
-  const line = `${label}: ${marks.join(', ')} — количество: `;
+  const line = `${label}: ${marks.join(', ')} — ${t('количество')}: `;
   if (!ta.value.includes(line)) ta.value = (ta.value ? ta.value + '\n' : '') + line;
 }

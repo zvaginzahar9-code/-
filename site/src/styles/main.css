@@ -126,7 +126,7 @@ ol, ul { padding: 0; list-style: none; }
   z-index: 50;
   height: var(--hdr-h);
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto 1fr auto auto auto;
   align-items: center;
   gap: 24px;
   padding: 0 var(--gutter);
@@ -141,6 +141,12 @@ ol, ul { padding: 0; list-style: none; }
 .nav a { position: relative; text-decoration: none; font-size: 15px; padding: 6px 0; }
 .nav a::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: right; transition: transform 240ms var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .nav a:hover::after { transform: scaleX(1); transform-origin: left; } }
+.lang { display: flex; justify-self: end; border: 1px solid var(--line); }
+.lang button { min-width: 40px; height: 34px; padding: 0 8px; font: 500 12px/1 var(--mono); letter-spacing: 0.04em; color: var(--steel); transition: background-color 200ms ease, color 200ms ease; }
+.lang button + button { border-left: 1px solid var(--line); }
+.lang button[aria-pressed='true'] { background: var(--graphite); color: var(--paper); }
+@media (hover: hover) and (pointer: fine) { .lang button[aria-pressed='false']:hover { background: var(--paper-2); color: var(--graphite); } }
+.lang button:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
 .hdr__menu { display: none; width: 44px; height: 44px; position: relative; }
 .hdr__menu span:not(.sr) { position: absolute; left: 11px; right: 11px; height: 1.5px; background: var(--graphite); transition: transform 300ms var(--ease-out); }
 .hdr__menu span:nth-child(1) { top: 18px; }
@@ -669,6 +675,7 @@ ol, ul { padding: 0; list-style: none; }
 @media (max-width: 1100px) {
   .nav { display: none; }
   .hdr { grid-template-columns: auto 1fr auto auto; }
+  .hdr .lang { grid-column: 2; }
   .hdr__menu { display: block; }
   .tasks__list, .services__list { grid-template-columns: 1fr; }
   .equip__list { grid-template-columns: 1fr; }
@@ -676,7 +683,8 @@ ol, ul { padding: 0; list-style: none; }
 @media (max-width: 860px) {
   :root { --hdr-h: 60px; --cut: 10px; }
   .hdr__cta { display: none; }
-  .hdr { grid-template-columns: auto 1fr auto; }
+  .hdr { grid-template-columns: auto 1fr auto; gap: 12px; }
+  .lang button { min-width: 36px; height: 32px; padding: 0 6px; }
   .hero { height: 300vh; }
   .hero__copy { max-width: none; right: var(--gutter); }
   .hero__title { font-size: clamp(40px, 11.5vw, 72px); }

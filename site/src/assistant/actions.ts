@@ -1,6 +1,7 @@
 import { scrollToEl } from '../core/smooth';
 import { $ } from '../core/env';
 import { SECTIONS, VOLTAGES, type InquiryDraft, type UiAction } from './protocol';
+import { t, tk, tName } from '../i18n/i18n';
 
 /**
  * Executes the page commands the assistant asks for. Every command arrives already
@@ -25,22 +26,22 @@ export interface ActionResult {
   label: string;
 }
 
-const SECTION_LABEL = { top: 'начало страницы', production: 'раздел «Производство»', catalog: 'каталог опор', items: 'раздел «Изделия»', experience: 'раздел «Опыт»', request: 'форма заявки', contacts: 'контакты' } as const;
+const SECTION_LABEL = { top: tk('начало страницы'), production: tk('раздел «Производство»'), catalog: tk('каталог опор'), items: tk('раздел «Изделия»'), experience: tk('раздел «Опыт»'), request: tk('форма заявки'), contacts: tk('контакты') } as const;
 
 const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
 
 export function describe(action: UiAction): string {
   switch (action.kind) {
     case 'open_tower':
-      return `Чертёжный лист ${action.mark}`;
+      return t('Чертёжный лист {mark}', { mark: action.mark });
     case 'open_item':
-      return `Лист изделия ${action.mark}`;
+      return t('Лист изделия {mark}', { mark: action.mark });
     case 'section':
-      return `Переход: ${SECTION_LABEL[action.section]}`;
+      return t('Переход: {section}', { section: t(SECTION_LABEL[action.section]) });
     case 'filter':
-      return `Каталог: ${[action.kv ? `${action.kv} кВ` : 'все классы', action.query ? `«${action.query}»` : '', action.view === 'table' ? 'таблица' : action.view === 'line' ? 'линейка' : ''].filter(Boolean).join(', ')}`;
+      return t('Каталог: {what}', { what: [action.kv ? `${action.kv} ${t('кВ')}` : t('все классы'), action.query ? `«${action.query}»` : '', action.view === 'table' ? t('таблица') : action.view === 'line' ? t('линейка') : ''].filter(Boolean).join(', ') });
     case 'compare':
-      return `Сравнение: ${action.marks.join(', ')}`;
+      return t('Сравнение: {marks}', { marks: action.marks.join(', ') });
   }
 }
 
@@ -123,9 +124,9 @@ export async function perform(action: UiAction, ctx: ActionContext): Promise<Act
   }
 }
 
-const qty = (q: number | null, unit?: string | null) => (q == null ? 'количество: ' : `${q.toLocaleString('ru-RU')} ${unit ?? 'шт'}.`);
+const qty = (q: number | null, unit?: string | null) => (q == null ? `${t('количество')}: ` : `${q.toLocaleString('ru-RU')} ${t(unit ?? 'шт')}.`);
 export const draftText = (draft: InquiryDraft) =>
-  [...draft.items.map(i => `${i.name ?? `Опора ${i.mark}`} — ${qty(i.quantity, i.unit)}`), draft.note ?? ''].filter(Boolean).join('\n');
+  [...draft.items.map(i => `${i.name ? tName(i.name, i.mark) : t('Опора {mark}', { mark: i.mark })} — ${qty(i.quantity, i.unit)}`), draft.note ?? ''].filter(Boolean).join('\n');
 
 /**
  * Puts a confirmed draft into the site's request form. This only fills the message field:

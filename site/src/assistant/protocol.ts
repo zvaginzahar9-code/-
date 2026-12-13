@@ -16,6 +16,8 @@ export interface ChatTurn {
 }
 export interface ChatRequest {
   messages: ChatTurn[];
+  /** the language of the page: answers to messages without words of their own ("П110-2") follow it */
+  lang?: 'ru' | 'kk' | 'en';
 }
 
 /** A catalogue record as shown in a product card. `null` means the catalogue has no value. */

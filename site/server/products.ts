@@ -2,6 +2,7 @@ import raw from '../src/data/products.json' with { type: 'json' };
 import { towers, type Tower } from '../src/catalog/data.ts';
 import type { GoodCard, GoodDetails, MatchKind } from '../src/assistant/protocol.ts';
 import { foldLetters, gluedLetterNames, markRuns, normalizeSpoken } from './speech-norm.ts';
+import { toRussianTerms } from '../src/i18n/terms.ts';
 
 export type { MatchKind };
 
@@ -40,8 +41,12 @@ export interface Good {
 const categories = (raw as unknown as { categories: RawCategory[] }).categories;
 
 const wordsOf = (s: string) => (foldLetters(s).match(/[а-я]{3,}/g) ?? []).map(stem);
-/** a crude stem: enough to make "траверса", "траверсы", "траверсу" equal */
-export const stem = (w: string) => (w.length > 5 ? w.slice(0, Math.max(5, w.length - 2)) : w);
+/** a crude stem: the case and number ending is cut, so "ростверк", "ростверки", "траверса", "траверсы", "траверсу" meet */
+const ENDING = /(ами|ями|ого|его|ому|ему|ых|их|ым|им|ов|ев|ей|ой|ый|ий|ая|яя|ое|ее|ые|ие|ую|юю|ом|ем|ах|ях|а|я|ы|и|у|ю|е|о|ь|й)$/;
+export const stem = (w: string) => {
+  const s = w.replace(ENDING, '');
+  return s.length >= 3 ? s : w;
+};
 
 const fromTower = (t: Tower): Good => ({
   slug: t.slug,
@@ -222,7 +227,9 @@ export interface FindOptions {
  * away ("ТМ-65" for "ТМ-56" is not offered: digit runs must keep their length and differ in at most
  * one digit) → products whose name shares the query's words ("траверса", "мачта телескопическая").
  */
-export function findGoods(text: string, o: FindOptions = {}): Match[] {
+export function findGoods(asked: string, o: FindOptions = {}): Match[] {
+  // English and Kazakh product words become the catalogue's Russian ones; marks stay as they are
+  const text = toRussianTerms(asked);
   const limit = o.limit ?? 8;
   const pool = o.kind ? goods.filter(g => g.kind === o.kind) : goods;
   const spoken = normalizeSpoken(text);

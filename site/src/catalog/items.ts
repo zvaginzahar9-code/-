@@ -3,6 +3,7 @@ import { gsap, lockScroll, scrollToEl } from '../core/smooth';
 import { $, $$, isNarrow, reducedMotion } from '../core/env';
 import { esc, normMark } from './text';
 import { prefillRequest } from '../ui/form';
+import { t, td, tName } from '../i18n/i18n';
 
 /**
  * Product catalogue beyond the LEP towers: masts, lightning rods, ОРУ portals, contact-network
@@ -49,10 +50,10 @@ const drawSrc = (it: Item) => `products/${it.draw}.${it.drawKind === 'sheet' || 
 /** light raster preview of the same drawing for the cards (scripts/thumbs.cjs) */
 const thumbSrc = (it: Item) => `products/${it.draw}-s.webp`;
 const num = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
-const massLabel = (m?: number) => (m == null ? '' : `${num(m)} кг`);
+const massLabel = (m?: number) => (m == null ? '' : `${num(m)} ${t('кг')}`);
 
 function visible(): Entry[] {
-  if (state.q) return all.filter(e => normMark(e.item.mark).includes(state.q) || normMark(e.item.name).includes(state.q));
+  if (state.q) return all.filter(e => normMark(e.item.mark).includes(state.q) || normMark(e.item.name).includes(state.q) || normMark(tName(e.item.name, e.item.mark)).includes(state.q));
   return all.filter(e => e.cat.id === state.cat && (!state.group || e.group.id === state.group));
 }
 
@@ -62,33 +63,33 @@ function visible(): Entry[] {
  */
 function passport(it: Item, max: number, group = ''): [string, string][] {
   const rows: [string, string][] = [];
-  if (group) rows.push(['Группа', group]);
-  if (it.keys.mass != null) rows.push(['Масса', `${num(it.keys.mass)} кг`]);
-  if (it.keys.H != null) rows.push(['Высота', `${num(it.keys.H)} м`]);
-  if (it.keys.doc) rows.push(['Чертёж / альбом', it.keys.doc]);
-  const t = it.tables[0];
-  if (t && t.length > 1) {
-    t[0].forEach((h, k) => {
-      const v = t[1][k]?.t;
-      if (k > 0 && v && v !== '—' && !/масса|вес|высота|чертеж|чертёж|альбом/i.test(h.t)) rows.push([h.t, v]);
+  if (group) rows.push([t('Группа'), td(group)]);
+  if (it.keys.mass != null) rows.push([t('Масса'), `${num(it.keys.mass)} ${t('кг')}`]);
+  if (it.keys.H != null) rows.push([t('Высота'), `${num(it.keys.H)} ${t('м')}`]);
+  if (it.keys.doc) rows.push([t('Чертёж / альбом'), it.keys.doc]);
+  const tb = it.tables[0];
+  if (tb && tb.length > 1) {
+    tb[0].forEach((h, k) => {
+      const v = tb[1][k]?.t;
+      if (k > 0 && v && v !== '—' && !/масса|вес|высота|чертеж|чертёж|альбом/i.test(h.t)) rows.push([td(h.t), td(v)]);
     });
   }
   return rows.slice(0, max);
 }
 const passportHtml = (it: Item, max: number, cls: string, group = '') =>
-  `<span class="${cls}"><span class="pass__k">Паспорт изделия</span><b>${esc(it.mark)}</b>${passport(it, max, group)
+  `<span class="${cls}"><span class="pass__k">${t('Паспорт изделия')}</span><b>${esc(it.mark)}</b>${passport(it, max, group)
     .map(([k, v]) => `<span class="pass__r"><span>${esc(k)}</span><span>${esc(v)}</span></span>`)
     .join('')}</span>`;
 
 function card(e: Entry, i: number, showGroup: boolean) {
   const it = e.item;
   const fig = it.draw ? `<img src="${thumbSrc(it)}" alt="" loading="lazy" decoding="async">` : passportHtml(it, 3, 'pass', e.group.title);
-  const meta = [massLabel(it.keys.mass), it.keys.H ? `H ${num(it.keys.H)} м` : ''].filter(Boolean).join(' · ');
-  return `<li style="--i:${i % PAGE}"><button class="it" type="button" data-item="${esc(it.slug)}" aria-label="${esc(it.name)} — открыть лист">
+  const meta = [massLabel(it.keys.mass), it.keys.H ? `H ${num(it.keys.H)} ${t('м')}` : ''].filter(Boolean).join(' · ');
+  return `<li style="--i:${i % PAGE}"><button class="it" type="button" data-item="${esc(it.slug)}" aria-label="${esc(t('{name} — открыть лист', { name: tName(it.name, it.mark) }))}">
     <span class="it__draw">${fig}</span>
     <span class="it__stamp"><b>${esc(it.mark)}</b>${meta ? `<span>${esc(meta)}</span>` : ''}</span>
-    ${it.keys.doc ? `<span class="it__doc">Чертёж ${esc(it.keys.doc)}</span>` : ''}
-    ${showGroup ? `<span class="it__group">${esc(e.group.title)}</span>` : ''}
+    ${it.keys.doc ? `<span class="it__doc">${esc(t('Чертёж {doc}', { doc: it.keys.doc }))}</span>` : ''}
+    ${showGroup ? `<span class="it__group">${esc(td(e.group.title))}</span>` : ''}
   </button></li>`;
 }
 
@@ -104,15 +105,15 @@ export function initItems() {
   $('[data-items-total]', root)!.textContent = String(all.length);
 
   tabs.innerHTML = categories
-    .map(c => `<button role="tab" type="button" aria-selected="${c.id === state.cat}" data-cat="${c.id}">${esc(c.title)}<sup>${c.groups.reduce((n, g) => n + g.items.length, 0)}</sup></button>`)
+    .map(c => `<button role="tab" type="button" aria-selected="${c.id === state.cat}" data-cat="${c.id}">${esc(td(c.title))}<sup>${c.groups.reduce((n, g) => n + g.items.length, 0)}</sup></button>`)
     .join('');
 
   const renderGroups = () => {
     const cat = categories.find(c => c.id === state.cat)!;
     const total = cat.groups.reduce((n, g) => n + g.items.length, 0);
     groupsEl.innerHTML =
-      `<button type="button" aria-pressed="${!state.group}" data-group="">Все серии<span>${total}</span></button>` +
-      cat.groups.map(g => `<button type="button" aria-pressed="${state.group === g.id}" data-group="${g.id}">${esc(g.title)}<span>${g.items.length}</span></button>`).join('');
+      `<button type="button" aria-pressed="${!state.group}" data-group="">${t('Все серии')}<span>${total}</span></button>` +
+      cat.groups.map(g => `<button type="button" aria-pressed="${state.group === g.id}" data-group="${g.id}">${esc(td(g.title))}<span>${g.items.length}</span></button>`).join('');
     groupsEl.hidden = !!state.q;
   };
 
@@ -122,9 +123,9 @@ export function initItems() {
     const slice = list.slice(0, state.limit);
     grid.innerHTML = slice.length
       ? slice.map((e, i) => card(e, i, showGroup)).join('')
-      : `<li class="items__empty">Ничего не нашлось. Проверьте марку или <a href="#request">оставьте запрос</a> — подберём по чертежу.</li>`;
+      : `<li class="items__empty">${t('Ничего не нашлось. Проверьте марку или <a href="#request">оставьте запрос</a> — подберём по чертежу.')}</li>`;
     more.hidden = list.length <= state.limit;
-    more.querySelector('span')!.textContent = `Показать ещё ${Math.min(PAGE, list.length - state.limit)}`;
+    more.querySelector('span')!.textContent = t('Показать ещё {n}', { n: Math.min(PAGE, list.length - state.limit) });
     shown.textContent = String(list.length);
     if (animate && !reducedMotion) {
       grid.classList.remove('is-in');
@@ -198,7 +199,7 @@ let tl: gsap.core.Timeline | null = null;
 
 function tableHtml(rows: Cell[][]) {
   const [head, ...body] = rows;
-  const cell = (c: Cell, tag: string) => `<${tag}${c.rs ? ` rowspan="${c.rs}"` : ''}${c.cs ? ` colspan="${c.cs}"` : ''}>${esc(c.t)}</${tag}>`;
+  const cell = (c: Cell, tag: string) => `<${tag}${c.rs ? ` rowspan="${c.rs}"` : ''}${c.cs ? ` colspan="${c.cs}"` : ''}>${esc(td(c.t))}</${tag}>`;
   return `<div class="ptable"><table><thead><tr>${head.map(c => cell(c, 'th')).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => cell(c, 'td')).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -211,7 +212,7 @@ function tableHtml(rows: Cell[][]) {
 function stackHtml(rows: Cell[][]): string | null {
   const [head, ...body] = rows;
   if (head.some(c => (c.cs ?? 1) > 1 || (c.rs ?? 1) > 1)) return null;
-  const labels = head.map(c => c.t);
+  const labels = head.map(c => td(c.t));
   const n = labels.length;
   const busy = new Array<number>(n).fill(0);
   const blocks: string[] = [];
@@ -220,7 +221,7 @@ function stackHtml(rows: Cell[][]): string | null {
     const pairs: [string, string][] = [];
     for (const c of row) {
       while (col < n && busy[col] > 0) busy[col++]--;
-      pairs.push([labels[col] ?? '', c.t]);
+      pairs.push([labels[col] ?? '', td(c.t)]);
       if ((c.rs ?? 1) > 1 && col < n) busy[col] = (c.rs ?? 1) - 1;
       col += c.cs ?? 1;
     }
@@ -242,19 +243,19 @@ const sheetName = (title: string) => title.split(/\s[—(]|\s-\s/)[0].trim().sli
 function fill(e: Entry) {
   const it = e.item;
   const s = el();
-  $('[data-isheet-kind]', s)!.textContent = `${e.cat.title} · ${e.group.title}`;
+  $('[data-isheet-kind]', s)!.textContent = `${td(e.cat.title)} · ${td(e.group.title)}`;
   $('[data-isheet-mark]', s)!.textContent = it.mark;
-  $('[data-isheet-name]', s)!.textContent = it.name === it.mark ? '' : it.name;
+  $('[data-isheet-name]', s)!.textContent = it.name === it.mark ? '' : tName(it.name, it.mark);
   $('[data-isheet-bg]', s)!.textContent = it.mark;
   const keys: [string, string][] = [];
-  if (it.keys.H != null) keys.push([num(it.keys.H), 'Высота, м']);
-  if (it.keys.mass != null) keys.push([num(it.keys.mass), 'Масса, кг']);
+  if (it.keys.H != null) keys.push([num(it.keys.H), t('Высота, м')]);
+  if (it.keys.mass != null) keys.push([num(it.keys.mass), t('Масса, кг')]);
   const k = $('[data-isheet-keys]', s)!;
   k.innerHTML = keys.map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
   k.hidden = !keys.length;
   k.style.gridTemplateColumns = `repeat(${Math.max(keys.length, 1)}, 1fr)`;
   const note = $('[data-isheet-note]', s)!;
-  note.textContent = it.note;
+  note.textContent = td(it.note);
   note.hidden = !it.note;
   // each table twice: as a table (wide screens) and stacked by row (phones); CSS shows one
   $('[data-isheet-tables]', s)!.innerHTML = it.tables
@@ -268,7 +269,7 @@ function fill(e: Entry) {
   if (it.draw) {
     img.hidden = false;
     img.src = drawSrc(it);
-    img.alt = it.drawKind === 'photo' ? `Внешний вид: ${it.name}` : `Схема: ${it.name}`;
+    img.alt = t(it.drawKind === 'photo' ? 'Внешний вид: {name}' : 'Схема: {name}', { name: tName(it.name, it.mark) });
   } else {
     img.hidden = true;
     img.removeAttribute('src');
@@ -280,13 +281,13 @@ function fill(e: Entry) {
   cap.textContent = !it.draw
     ? ''
     : it.drawKind === 'photo'
-      ? 'Иллюстрация: так выглядит изделие этого типа. Размеры и исполнение этой марки — в таблице или по запросу'
+      ? t('Иллюстрация: так выглядит изделие этого типа. Размеры и исполнение этой марки — в таблице или по запросу')
     : it.base
-      ? `Лист опоры ${it.base}: эта марка — та же опора на подставке`
+      ? t('Лист опоры {base}: эта марка — та же опора на подставке', { base: it.base })
     : it.drawKind === 'sheet' && it.sheet
-      ? `Лист типовой серии ${it.sheet.series}${sheetName(it.sheet.title) ? ` — ${sheetName(it.sheet.title)}` : ''}`
+      ? t('Лист типовой серии {series}', { series: it.sheet.series }) + (sheetName(it.sheet.title) ? ` — ${sheetName(td(it.sheet.title))}` : '')
       : it.series
-        ? 'Схема серии: на ней одна из марок. Размеры этой марки — в таблице или по запросу'
+        ? t('Схема серии: на ней одна из марок. Размеры этой марки — в таблице или по запросу')
         : '';
   // a whole scanned sheet is dense: it can be opened at full size
   if (it.draw && it.drawKind === 'sheet') {
@@ -294,7 +295,7 @@ function fill(e: Entry) {
     a.href = drawSrc(it);
     a.target = '_blank';
     a.rel = 'noopener';
-    a.textContent = 'Открыть лист целиком';
+    a.textContent = t('Открыть лист целиком');
     cap.append(' ', a);
   }
   $('[data-isheet-pos]', s)!.textContent = `${order.indexOf(e) + 1} / ${order.length}`;
@@ -378,7 +379,7 @@ function initItemSheet() {
   $('[data-isheet-request]', s)!.addEventListener('click', ev => {
     ev.preventDefault();
     if (!current) return;
-    prefillRequest([current.item.mark], 'Изделия');
+    prefillRequest([current.item.mark], t('Изделия'));
     closeItem();
     setTimeout(() => scrollToEl('#request'), reducedMotion ? 0 : 450);
   });

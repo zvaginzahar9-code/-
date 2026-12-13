@@ -1,3 +1,4 @@
+import { tk } from '../i18n/i18n';
 /**
  * The assistant's interaction state. One value drives the status line, the wire
  * indicator and the controls, so the interface cannot show an activity that is not
@@ -52,13 +53,13 @@ export function next(state: State, signal: Signal): State {
 export const isBusy = (s: State) => s === 'processing' || s === 'responding';
 
 export const STATUS: Record<State, string> = {
-  idle: 'готов',
-  listening: 'слушаю',
-  transcribing: 'распознаю речь',
-  processing: 'обрабатываю запрос',
-  responding: 'отвечаю',
-  speaking: 'говорю',
-  error: 'ошибка',
+  idle: tk('готов'),
+  listening: tk('слушаю'),
+  transcribing: tk('распознаю речь'),
+  processing: tk('обрабатываю запрос'),
+  responding: tk('отвечаю'),
+  speaking: tk('говорю'),
+  error: tk('ошибка'),
 };
 
 export function createMachine(onChange: (state: State, prev: State, signal: Signal) => void) {

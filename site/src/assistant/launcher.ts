@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 /**
  * The assistant's launcher. It is the only assistant code in the main bundle: the panel,
  * its styles and the voice services load on first use.
@@ -16,7 +17,7 @@ export function initAssistant(loadCatalog: () => Promise<void>, loadItems: () =>
       <rect class="launch__node" x="2" y="5" width="6" height="6" transform="rotate(45 5 8)" />
       <rect x="36" y="5" width="6" height="6" transform="rotate(45 39 8)" />
     </svg>
-    <span class="launch__text"><b>Навигатор</b><span data-launch-hint>Найти изделие или спросить</span></span>
+    <span class="launch__text"><b>${t('Навигатор')}</b><span data-launch-hint>${t('Найти изделие или спросить')}</span></span>
     <i class="launch__dot" aria-hidden="true"></i>`;
   document.body.appendChild(launcher);
   const hint = launcher.querySelector<HTMLElement>('[data-launch-hint]')!;
@@ -30,7 +31,7 @@ export function initAssistant(loadCatalog: () => Promise<void>, loadItems: () =>
         loadItems,
         setUnread(on) {
           launcher.classList.toggle('has-unread', on);
-          hint.textContent = on ? 'Есть новый ответ' : launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить';
+          hint.textContent = t(on ? 'Есть новый ответ' : launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить');
         },
       }),
     ));
@@ -44,12 +45,12 @@ export function initAssistant(loadCatalog: () => Promise<void>, loadItems: () =>
       (await load()).open();
     } catch {
       panel = null;
-      hint.textContent = 'Не удалось загрузить — нажмите ещё раз';
+      hint.textContent = t('Не удалось загрузить — нажмите ещё раз');
     } finally {
       launcher.classList.remove('is-loading');
     }
   });
   new MutationObserver(() => {
-    if (!launcher.classList.contains('has-unread')) hint.textContent = launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить';
+    if (!launcher.classList.contains('has-unread')) hint.textContent = t(launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить');
   }).observe(launcher, { attributes: true, attributeFilter: ['class'] });
 }

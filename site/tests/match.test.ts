@@ -130,3 +130,26 @@ describe('findGoods: the product the buyer means', () => {
     expect(gluedLetterNames('опора')).toBeNull();
   });
 });
+
+describe('findGoods: product words in English and Kazakh', () => {
+  const groupOf = (q: string) => findGoods(q).map(m => m.good.name);
+  it.each([
+    ['crossarm TM-56', 'ТМ-56'],
+    ['traverse ТМ-1', 'ТМ-1'],
+    ['найзағай қағар МС-26,2', 'МС-26,2'],
+    ['power line tower П110-2', 'П110-2'],
+  ])('%s → %s', (q, mark) => expect(top(q).good.mark).toBe(mark));
+
+  it.each([
+    ['lightning rod', /Молниеотвод/],
+    ['pile cap', /Ростверк/],
+    ['galvanized clamp', /Хомут/],
+    ['cell tower', /сотовой связи/],
+    ['найзағай қағар', /Молниеотвод/],
+    ['траверсалар', /Траверс/],
+  ])('%s finds %s', (q, name) => {
+    const names = groupOf(q);
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) expect(n).toMatch(name);
+  });
+});

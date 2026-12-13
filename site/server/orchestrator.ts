@@ -4,6 +4,7 @@ import { detectLang } from '../src/assistant/lang.ts';
 import { checkAnswer, quotesInstructions, safeAnswer, sanitizeCall } from './guard.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 import { runTool, toolDefinitions, toolLabel } from './tools.ts';
+import type { Lang } from '../src/assistant/lang.ts';
 
 /** Conversation loop: model → tools → model, with hard limits on rounds, calls and time. */
 
@@ -38,6 +39,8 @@ export interface TurnOptions {
   model: string;
   effort: 'low' | 'medium' | 'high';
   history: ChatTurn[];
+  /** the language of the page; a message without words of its own ("П110-2") is answered in it */
+  pageLang?: Lang | null;
   emit: (event: ServerEvent) => void;
   signal?: AbortSignal;
   now?: () => number;
@@ -55,12 +58,12 @@ export interface TurnReport {
   outputTokens: number;
 }
 
-/** put before a dictated message: the model then reads marks and numbers in it with care */
 /** Catalogue data comes back in Russian, which pulls small models into Russian: the last message says which language to answer in. */
 export const LANG_NOTE: Partial<Record<string, string>> = {
   en: '[Interface: the visitor writes in English. Answer in English; keep product marks in Cyrillic as in the catalogue]',
   kk: '[Интерфейс: келуші қазақша жазады. Қазақша жауап беріңіз; марка атауларын каталогтағыдай кириллицамен жазыңыз]',
 };
+/** put before a dictated message: the model then reads marks and numbers in it with care */
 export const SPOKEN_NOTE = '[Интерфейс: сообщение надиктовано голосом и распознано автоматически — в марках и числах возможны ошибки распознавания]';
 
 export async function runTurn(o: TurnOptions): Promise<TurnReport> {
@@ -69,7 +72,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnReport> {
   const limits = { ...TURN_LIMITS, ...o.limits };
   const lastAt = o.history.map(m => m.role).lastIndexOf('user');
   const messages: Anthropic.MessageParam[] = o.history.map((m, i) => {
-    const notes = [m.spoken ? SPOKEN_NOTE : '', i === lastAt ? (LANG_NOTE[detectLang(m.content) ?? 'ru'] ?? '') : ''].filter(Boolean);
+    const notes = [m.spoken ? SPOKEN_NOTE : '', i === lastAt ? (LANG_NOTE[detectLang(m.content) ?? o.pageLang ?? 'ru'] ?? '') : ''].filter(Boolean);
     return { role: m.role, content: notes.length ? `${notes.join('\n')}\n${m.content}` : m.content };
   });
   const report: TurnReport = { rounds: 0, tools: [], stop: 'end', withdrawn: [], steps: [], inputTokens: 0, outputTokens: 0 };
@@ -89,7 +92,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnReport> {
     report.withdrawn = [...new Set(violations.map(v => v.kind))];
     o.emit({ t: 'retract' });
     const lastUser = [...o.history].reverse().find(m => m.role === 'user')?.content ?? '';
-    o.emit({ t: 'text', d: safeAnswer(violations, { cards, failedAction: failedActions.length > 0 }, detectLang(lastUser) ?? 'ru') });
+    o.emit({ t: 'text', d: safeAnswer(violations, { cards, failedAction: failedActions.length > 0 }, detectLang(lastUser) ?? o.pageLang ?? 'ru') });
   };
 
   const finish = (stop: 'end' | 'max_tokens' | 'refusal' | 'limit') => {

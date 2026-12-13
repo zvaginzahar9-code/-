@@ -1,3 +1,4 @@
+import { tk } from '../i18n/i18n';
 /**
  * Reading a buyer's file in the page. Tables and text (xlsx, docx, csv, tsv, txt) are read here,
  * without libraries: xlsx and docx are ZIP archives of XML, unpacked with the browser's own
@@ -184,23 +185,23 @@ const DOC_TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/
 /** A file chosen by the visitor → rows to match, or the document to have read on the server. */
 export async function readFile(file: File): Promise<FileRead> {
   const ext = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
-  if (ext === 'xls' || ext === 'doc') return { error: 'Старый формат Excel/Word не читается. Сохраните файл как .xlsx или .docx (или PDF) и приложите снова.' };
+  if (ext === 'xls' || ext === 'doc') return { error: tk('Старый формат Excel/Word не читается. Сохраните файл как .xlsx или .docx (или PDF) и приложите снова.') };
   if (DOC_TYPES[ext]) {
-    if (file.size > MAX_DOCUMENT_BYTES) return { error: 'Файл больше 3 МБ. Сожмите его или сохраните список в Excel или Word.' };
+    if (file.size > MAX_DOCUMENT_BYTES) return { error: tk('Файл больше 3 МБ. Сожмите его или сохраните список в Excel или Word.') };
     return { file: { mime: DOC_TYPES[ext], data: toBase64(new Uint8Array(await file.arrayBuffer())) } };
   }
-  if (file.size > MAX_TABLE_BYTES) return { error: 'Файл больше 10 МБ — слишком большой для списка изделий.' };
+  if (file.size > MAX_TABLE_BYTES) return { error: tk('Файл больше 10 МБ — слишком большой для списка изделий.') };
   try {
     const buf = await file.arrayBuffer();
     let rows: string[][];
     if (ext === 'xlsx') rows = await readXlsx(buf);
     else if (ext === 'docx') rows = await readDocx(buf);
     else if (ext === 'csv' || ext === 'tsv' || ext === 'txt' || ext === '') rows = readDelimited(decodeText(new Uint8Array(buf)));
-    else return { error: 'Этот формат не поддерживается. Подойдут Excel (.xlsx), Word (.docx), CSV, текст, PDF или фото списка.' };
-    if (!rows.length) return { error: 'В файле не нашлось текста.' };
+    else return { error: tk('Этот формат не поддерживается. Подойдут Excel (.xlsx), Word (.docx), CSV, текст, PDF или фото списка.') };
+    if (!rows.length) return { error: tk('В файле не нашлось текста.') };
     return { rows };
   } catch {
-    return { error: 'Не удалось прочитать файл. Проверьте, что он не повреждён и не защищён паролем.' };
+    return { error: tk('Не удалось прочитать файл. Проверьте, что он не повреждён и не защищён паролем.') };
   }
 }
 

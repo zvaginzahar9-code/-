@@ -3,6 +3,7 @@ import { $, $$, finePointer, reducedMotion, fmt, isNarrow } from '../core/env';
 import { towers, maxH, normMark, esc, type Tower } from './data';
 import { openSheet, onSheetChange } from './sheet';
 import { initCompare, toggleCompare, compareSet } from './compare';
+import { t as tx } from '../i18n/i18n';
 
 interface State { kv: number; q: string; view: 'line' | 'table' }
 const state: State = { kv: 0, q: '', view: 'line' };
@@ -51,16 +52,16 @@ export function initCatalog() {
     li.dataset.slug = t.slug;
     if (t.kv !== lastKv) {
       li.classList.add('is-group-start');
-      li.dataset.group = `${t.kv} кВ`;
+      li.dataset.group = `${t.kv} ${tx('кВ')}`;
       lastKv = t.kv;
     }
     li.innerHTML = `
-      <span class="tw__group" aria-hidden="true">${t.kv} кВ</span>
-      <button class="tw__btn" type="button" aria-label="${esc(t.mark)}, ${t.kv} кВ, высота ${fmt(t.H)} м — открыть чертёж">
+      <span class="tw__group" aria-hidden="true">${t.kv} ${tx('кВ')}</span>
+      <button class="tw__btn" type="button" aria-label="${esc(tx('{mark}, {kv} кВ, высота {h} м — открыть чертёж', { mark: t.mark, kv: t.kv, h: fmt(t.H) }))}">
         <span class="tw__tip" aria-hidden="true"></span>
         <img class="tw__sil" alt="" loading="lazy" decoding="async" src="${t.svgTower}">
       </button>
-      <p class="tw__label"><b>${esc(t.mark)}</b><span>${fmt(t.H)} м</span></p>`;
+      <p class="tw__label"><b>${esc(t.mark)}</b><span>${fmt(t.H)} ${tx('м')}</span></p>`;
     nodes.set(t.slug, li);
     track.appendChild(li);
   }
@@ -83,7 +84,7 @@ export function initCatalog() {
     for (let m = 10; m <= maxH; m += 10) {
       const d = document.createElement('div');
       d.style.top = `${lh - m * pxPerM}px`;
-      d.innerHTML = `<span>${m} м</span>`;
+      d.innerHTML = `<span>${m} ${tx('м')}</span>`;
       scaleEl.appendChild(d);
     }
   };
@@ -228,7 +229,7 @@ export function initCatalog() {
       const first = matches(t) && t.kv !== prev;
       li.classList.toggle('is-group-start', first);
       if (first) {
-        li.dataset.group = `${t.kv} кВ`;
+        li.dataset.group = `${t.kv} ${tx('кВ')}`;
         prev = t.kv;
       }
     }
@@ -328,7 +329,7 @@ export function initCatalog() {
     // keep the compare markers in the lineup in sync
     nodes.forEach((li, s) => {
       li.querySelector('.tw__check')?.remove();
-      if (compareSet.has(s)) li.insertAdjacentHTML('afterbegin', '<span class="tw__check">в сравнении</span>');
+      if (compareSet.has(s)) li.insertAdjacentHTML('afterbegin', `<span class="tw__check">${tx('в сравнении')}</span>`);
     });
     if (slug) focusTower(slug);
   });

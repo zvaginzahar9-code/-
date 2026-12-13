@@ -1,4 +1,5 @@
 import { LIMITS, type ChatTurn, type ErrorCode, type ServerEvent } from '../src/assistant/protocol.ts';
+import type { Lang } from '../src/assistant/lang.ts';
 
 /** Request validation, origin check, rate limiting and SSE framing for /api/chat. */
 
@@ -90,6 +91,12 @@ export function originAllowed(request: Request): boolean {
   } catch {
     return false;
   }
+}
+
+/** The language of the page the visitor is on ("lang" in the body): the answer's language when the message itself has none. */
+export function pageLang(body: unknown): Lang | null {
+  const v = body && typeof body === 'object' ? (body as { lang?: unknown }).lang : null;
+  return v === 'ru' || v === 'kk' || v === 'en' ? v : null;
 }
 
 /** Validates the body shape and size. Returns the turns to send to the model, or null. */

@@ -1,12 +1,14 @@
 import { browserLang, detectLang, SPEECH_TAG, type Lang } from './lang';
 import { toPlain } from './markdown';
 import { holdMs } from './turn';
+import { lang as pageLang, tk } from '../i18n/i18n';
 
 /**
  * The language the visitor speaks: the browser listens for it and, until an answer shows
  * otherwise, the browser voice reads in it. It follows what the visitor last wrote or said.
  */
-let visitorLang: Lang = browserLang();
+// the page's language first: a visitor on the English page is listened to in English
+let visitorLang: Lang = pageLang !== 'ru' ? pageLang : browserLang();
 export const setVisitorLang = (lang: Lang | null) => {
   if (lang) visitorLang = lang;
 };
@@ -61,12 +63,12 @@ export const voiceSupport = () => ({
 export type ListenError = 'denied' | 'no-mic' | 'no-speech' | 'network' | 'unsupported' | 'failed';
 
 export const LISTEN_MESSAGES: Record<ListenError, string> = {
-  denied: 'Доступ к микрофону запрещён. Разрешите его в настройках браузера для этого сайта или продолжайте текстом.',
-  'no-mic': 'Микрофон не найден. Подключите его или продолжайте текстом.',
-  'no-speech': 'Ничего не расслышал. Нажмите на микрофон и повторите.',
-  network: 'Сервис распознавания речи браузера недоступен. Продолжайте текстом.',
-  unsupported: 'Этот браузер не умеет распознавать речь. Продолжайте текстом.',
-  failed: 'Не удалось распознать речь. Попробуйте ещё раз или продолжайте текстом.',
+  denied: tk('Доступ к микрофону запрещён. Разрешите его в настройках браузера для этого сайта или продолжайте текстом.'),
+  'no-mic': tk('Микрофон не найден. Подключите его или продолжайте текстом.'),
+  'no-speech': tk('Ничего не расслышал. Нажмите на микрофон и повторите.'),
+  network: tk('Сервис распознавания речи браузера недоступен. Продолжайте текстом.'),
+  unsupported: tk('Этот браузер не умеет распознавать речь. Продолжайте текстом.'),
+  failed: tk('Не удалось распознать речь. Попробуйте ещё раз или продолжайте текстом.'),
 };
 
 const mapError = (code: string): ListenError | null =>

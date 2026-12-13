@@ -1,9 +1,10 @@
 import { gsap, lockScroll, scrollToEl } from '../core/smooth';
 import { $, $$, fmt, isNarrow, reducedMotion } from '../core/env';
-import { bySlug, esc, kvLabel, type Tower } from './data';
+import { bySlug, esc, type Tower } from './data';
 import { lineupNode, visibleTowers } from './catalog';
 import { compareSet, toggleCompare } from './compare';
 import { prefillRequest } from '../ui/form';
+import { t as tx, td } from '../i18n/i18n';
 
 const sheet = () => $('[data-sheet]')!;
 let current: Tower | null = null;
@@ -27,7 +28,7 @@ const emit = (s: string | null) => listeners.forEach(cb => cb(s));
 /** The original album sheet when there is one, else the scheme; the tower box of a whole sheet is the sheet. */
 const figOf = (t: Tower) => (t.orig ? { w: t.orig.w, h: t.orig.h, tower: [0, 0, t.orig.w, t.orig.h] as [number, number, number, number] } : t.draw);
 /** "3078тм-111 Промежуточные опоры 110 кВ П110-1… Монтажная схема" → shown as the sheet's caption */
-const origCaption = (t: Tower) => `Оригинальный лист типового проекта ${t.orig!.series}, ${t.orig!.title.split(' ')[0]}`;
+const origCaption = (t: Tower) => tx('Оригинальный лист типового проекта {series}, {sheet}', { series: t.orig!.series, sheet: t.orig!.title.split(' ')[0] });
 
 /** Fits the 1:1 drawing (with all its dimensions) into the left panel. */
 function layoutFigure(t: Tower) {
@@ -46,13 +47,13 @@ function layoutFigure(t: Tower) {
 
 function fill(t: Tower) {
   const pos = list.findIndex(x => x.slug === t.slug);
-  $('[data-sheet-kv]')!.textContent = kvLabel(t.kv);
+  $('[data-sheet-kv]')!.textContent = tx('Стальная опора ВЛ {kv} кВ', { kv: t.kv });
   $('[data-sheet-mark]')!.textContent = t.mark;
   $('[data-sheet-bg]')!.textContent = t.mark;
   const img = $<HTMLImageElement>('[data-sheet-img]')!;
   const f = figOf(t);
   img.src = t.orig ? t.orig.src : t.svg;
-  img.alt = t.orig ? `Монтажная схема опоры ${t.mark} — лист типового проекта ${t.orig.series}` : `Чертёж опоры ${t.mark} с размерами`;
+  img.alt = t.orig ? tx('Монтажная схема опоры {mark} — лист типового проекта {series}', { mark: t.mark, series: t.orig.series }) : tx('Чертёж опоры {mark} с размерами', { mark: t.mark });
   img.width = f.w;
   img.height = f.h;
   $('[data-sheet-fig]')!.classList.toggle('is-orig', !!t.orig);
@@ -60,23 +61,23 @@ function fill(t: Tower) {
   cap.hidden = !t.orig;
   if (t.orig) {
     $('[data-sheet-cap-text]')!.textContent = origCaption(t);
-    cap.title = t.orig.title;
+    cap.title = td(t.orig.title);
     $<HTMLAnchorElement>('[data-sheet-full]')!.href = t.orig.src;
   }
   const keys: [string, string][] = [
-    [fmt(t.H), 'Высота опоры H, м'],
-    [t.mass == null ? '—' : t.mass.toLocaleString('ru-RU'), 'Масса с цинком, кг'],
-    [fmt(t.L, 2), 'Размер в осях фундамента L, м'],
+    [fmt(t.H), tx('Высота опоры H, м')],
+    [t.mass == null ? '—' : t.mass.toLocaleString('ru-RU'), tx('Масса с цинком, кг')],
+    [fmt(t.L, 2), tx('Размер в осях фундамента L, м')],
   ];
   $('[data-sheet-keys]')!.innerHTML = keys.map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
   const tb = $('[data-sheet-specs]')!;
-  tb.innerHTML = t.specs.map((s, i) => `<tr style="--i:${i}"><th scope="row">${esc(s.label)}</th><td>${esc(s.value)}</td></tr>`).join('');
+  tb.innerHTML = t.specs.map((s, i) => `<tr style="--i:${i}"><th scope="row">${esc(td(s.label))}</th><td>${esc(td(s.value))}</td></tr>`).join('');
   tb.parentElement!.classList.remove('is-in');
   requestAnimationFrame(() => requestAnimationFrame(() => tb.parentElement!.classList.add('is-in')));
   $('[data-sheet-pos]')!.textContent = `${pos + 1} / ${list.length}`;
   const cmp = $('[data-sheet-compare]')!;
   cmp.setAttribute('aria-pressed', String(compareSet.has(t.slug)));
-  $('span', cmp)!.textContent = compareSet.has(t.slug) ? 'В сравнении' : 'Добавить к сравнению';
+  $('span', cmp)!.textContent = compareSet.has(t.slug) ? tx('В сравнении') : tx('Добавить к сравнению');
 }
 
 export function openSheet(slug: string, from: HTMLImageElement | null, push = true) {

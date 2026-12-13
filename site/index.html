@@ -11,6 +11,20 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://energoconstruction.vercel.app/" />
   <link rel="canonical" href="https://energoconstruction.vercel.app/" />
+  <script>
+    // the page opens in the visitor's language: Russian text stays hidden until it is swapped (src/i18n)
+    (function () {
+      var l = new URLSearchParams(location.search).get('lang');
+      try { l = l || localStorage.getItem('lang'); } catch (e) {}
+      if (l === 'kk' || l === 'en') {
+        var h = document.documentElement;
+        h.lang = l;
+        h.classList.add('i18n-wait');
+        setTimeout(function () { h.classList.remove('i18n-wait'); }, 4000);
+      }
+    })();
+  </script>
+  <style>.i18n-wait body { visibility: hidden; }</style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231C2226'/%3E%3Cpath d='M11 28 16 4l5 24M12.5 20h7M13.5 14h5M8 12h16' stroke='%23F5C400' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
 </head>
 <body>
@@ -28,6 +42,11 @@
       <a href="#experience">Опыт</a>
       <a href="#contacts">Контакты</a>
     </nav>
+    <div class="lang" role="group" aria-label="Язык сайта · Тіл · Language" data-lang data-i18n-skip>
+      <button type="button" lang="ru" aria-pressed="true" data-lang-btn="ru" title="Русский">RU</button>
+      <button type="button" lang="kk" aria-pressed="false" data-lang-btn="kk" title="Қазақша">KZ</button>
+      <button type="button" lang="en" aria-pressed="false" data-lang-btn="en" title="English">EN</button>
+    </div>
     <a class="btn btn--signal hdr__cta" href="#request" data-magnetic><span>Рассчитать поставку</span></a>
     <button class="hdr__menu" type="button" aria-expanded="false" aria-controls="mobile-nav" data-menu><span></span><span></span><span class="sr">Меню</span></button>
   </header>
@@ -50,7 +69,7 @@
 
         <div class="hero__copy">
           <p class="hero__owner">ТОО «Энергоконструкция», Караганда</p>
-          <h1 class="hero__title"><span class="line"><span>Завод</span></span> <span class="line"><span>металло&shy;конструкций</span></span> <span class="line"><span>опор ЛЭП</span></span></h1>
+          <h1 class="hero__title" data-i18n-whole><span class="line"><span>Завод</span></span> <span class="line"><span>металло&shy;конструкций</span></span> <span class="line"><span>опор ЛЭП</span></span></h1>
           <p class="hero__range"><span class="hero__kv">35–750</span><span class="hero__unit">кВ</span></p>
           <p class="hero__lead">В том числе опоры новой унификации 220–500&nbsp;кВ</p>
         </div>

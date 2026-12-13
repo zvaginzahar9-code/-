@@ -1,4 +1,5 @@
 import type { ChatTurn, ErrorCode, ServerEvent } from './protocol';
+import { lang, t as tx, tk } from '../i18n/i18n';
 
 /** Splits a server-sent-events buffer into complete events; `rest` is the unfinished tail. */
 export function parseEvents(buffer: string): { events: ServerEvent[]; rest: string } {
@@ -23,15 +24,15 @@ export function parseEvents(buffer: string): { events: ServerEvent[]; rest: stri
 }
 
 const FALLBACK: Record<ErrorCode | 'network' | 'incomplete', string> = {
-  not_configured: 'Ассистент ещё не подключён к языковой модели.',
-  rate_limited: 'Слишком много запросов подряд. Подождите минуту и повторите.',
-  bad_request: 'Не удалось обработать сообщение. Сократите его и попробуйте ещё раз.',
-  provider: 'Языковая модель сейчас недоступна. Попробуйте ещё раз чуть позже.',
-  unavailable: 'Языковая модель не отвечает. Попробуйте ещё раз чуть позже.',
-  timeout: 'Ответ занял слишком много времени. Попробуйте повторить запрос.',
-  forbidden: 'Запрос отклонён.',
-  network: 'Нет связи с сервером. Проверьте соединение и повторите.',
-  incomplete: 'Связь прервалась, ответ получен не полностью.',
+  not_configured: tk('Ассистент ещё не подключён к языковой модели.'),
+  rate_limited: tk('Слишком много запросов подряд. Подождите минуту и повторите.'),
+  bad_request: tk('Не удалось обработать сообщение. Сократите его и попробуйте ещё раз.'),
+  provider: tk('Языковая модель сейчас недоступна. Попробуйте ещё раз чуть позже.'),
+  unavailable: tk('Языковая модель не отвечает. Попробуйте ещё раз чуть позже.'),
+  timeout: tk('Ответ занял слишком много времени. Попробуйте повторить запрос.'),
+  forbidden: tk('Запрос отклонён.'),
+  network: tk('Нет связи с сервером. Проверьте соединение и повторите.'),
+  incomplete: tk('Связь прервалась, ответ получен не полностью.'),
 };
 
 export interface TurnHandlers {
@@ -50,7 +51,7 @@ export type TurnEnd = { ok: true } | { ok: false; aborted: boolean; code: ErrorC
  * `ok` only after the server's `done` event — a stream that just stops is reported as incomplete.
  */
 export async function sendTurn(messages: ChatTurn[], h: TurnHandlers): Promise<TurnEnd> {
-  const failure = (code: ErrorCode | 'network' | 'incomplete', message?: string): TurnEnd => ({ ok: false, aborted: false, code, message: message || FALLBACK[code] });
+  const failure = (code: ErrorCode | 'network' | 'incomplete', message?: string): TurnEnd => ({ ok: false, aborted: false, code, message: lang === 'ru' ? message || FALLBACK[code] : tx(FALLBACK[code]) });
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), h.timeoutMs ?? 300_000);
   const stop = () => timeout.abort();
@@ -59,7 +60,7 @@ export async function sendTurn(messages: ChatTurn[], h: TurnHandlers): Promise<T
     const res = await (h.fetch ?? fetch)('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify({ messages, lang }),
       signal: timeout.signal,
     });
     if (!res.ok || !res.body) {

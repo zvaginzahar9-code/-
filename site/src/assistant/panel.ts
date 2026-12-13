@@ -14,6 +14,7 @@ import { buildLetter, filledLetter, formText } from './letter';
 import { detectLang } from './lang';
 import { LISTEN_MESSAGES, listen, primeAudio, setVisitorLang, speakStream, stopSpeaking, voiceSupport, type Listener, type SpeechStream } from './voice';
 import { createWire } from './wire';
+import { t, tk, tName } from '../i18n/i18n';
 
 export interface PanelDeps {
   launcher: HTMLButtonElement;
@@ -37,50 +38,50 @@ interface Message {
   spoken?: boolean;
 }
 
-const SUGGESTIONS = ['Опоры на 110 кВ высотой до 30 м', 'Нужна траверса ТМ-56, 40 штук', 'Сравнить П110-2 и У110-2', 'Как защищают металл от коррозии?', 'Запросить расчёт поставки'];
+const SUGGESTIONS = [tk('Опоры на 110 кВ высотой до 30 м'), tk('Нужна траверса ТМ-56, 40 штук'), tk('Сравнить П110-2 и У110-2'), tk('Как защищают металл от коррозии?'), tk('Запросить расчёт поставки')];
 
 const TEMPLATE = `
 <header class="asst__head">
   <div class="asst__id">
-    <h2 class="asst__title" id="asst-title">Навигатор</h2>
-    <p class="asst__status"><i aria-hidden="true"></i><span data-status role="status" aria-live="polite">готов</span></p>
+    <h2 class="asst__title" id="asst-title">${t('Навигатор')}</h2>
+    <p class="asst__status"><i aria-hidden="true"></i><span data-status role="status" aria-live="polite">${t('готов')}</span></p>
   </div>
-  <button class="asst__tool" type="button" data-new aria-label="Новый диалог" title="Новый диалог">${ICON.fresh}</button>
-  <button class="asst__tool" type="button" data-min aria-label="Свернуть ассистента" title="Свернуть">${ICON.min}</button>
+  <button class="asst__tool" type="button" data-new aria-label="${t('Новый диалог')}" title="${t('Новый диалог')}">${ICON.fresh}</button>
+  <button class="asst__tool" type="button" data-min aria-label="${t('Свернуть ассистента')}" title="${t('Свернуть')}">${ICON.min}</button>
 </header>
 <div class="asst__stage">
   <canvas class="asst__wire" data-wire aria-hidden="true"></canvas>
   <p class="asst__caption" data-caption></p>
 </div>
-<div class="asst__log" data-log data-lenis-prevent tabindex="0" role="log" aria-live="off" aria-label="Диалог с ассистентом">
+<div class="asst__log" data-log data-lenis-prevent tabindex="0" role="log" aria-live="off" aria-label="${t('Диалог с ассистентом')}">
   <div class="welcome" data-welcome>
-    <p class="welcome__t">Назовите изделие или спросите о&nbsp;заводе</p>
-    <p class="welcome__lead">Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.</p>
-    <ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${s}${ICON.arrow}</button></li>`).join('')}</ul>
+    <p class="welcome__t">${t('Назовите изделие или спросите о&nbsp;заводе')}</p>
+    <p class="welcome__lead">${t('Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.')}</p>
+    <ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${t(s)}${ICON.arrow}</button></li>`).join('')}</ul>
   </div>
 </div>
-<button class="asst__jump" type="button" data-jump hidden>${ICON.down}<span>К последнему</span></button>
+<button class="asst__jump" type="button" data-jump hidden>${ICON.down}<span>${t('К последнему')}</span></button>
 <div class="asst__tray" data-pick hidden>
   <p data-pick-text></p>
-  <button type="button" class="chip chip--solid" data-pick-go>Сравнить</button>
-  <button type="button" class="chip" data-pick-clear>Сбросить</button>
+  <button type="button" class="chip chip--solid" data-pick-go>${t('Сравнить')}</button>
+  <button type="button" class="chip" data-pick-clear>${t('Сбросить')}</button>
 </div>
 <p class="asst__notice" data-notice role="status" aria-live="polite"></p>
 <p class="sr" data-announce role="status" aria-live="polite"></p>
 <form class="asst__form" data-form-chat novalidate>
-  <label class="sr" for="asst-input">Сообщение ассистенту</label>
-  <button class="asst__btn" type="button" data-attach aria-label="Приложить файл со списком" title="Приложить список: Excel, Word, PDF, фото">${ICON.clip}</button>
+  <label class="sr" for="asst-input">${t('Сообщение ассистенту')}</label>
+  <button class="asst__btn" type="button" data-attach aria-label="${t('Приложить файл со списком')}" title="${t('Приложить список: Excel, Word, PDF, фото')}">${ICON.clip}</button>
   <input type="file" data-file accept="${ACCEPT}" hidden>
-  <textarea id="asst-input" rows="1" maxlength="${LIMITS.maxUserChars}" placeholder="Марка, вопрос или список" data-input enterkeyhint="send"></textarea>
-  <button class="asst__btn" type="button" data-mic aria-label="Голосовой режим" title="Голосовой режим">${ICON.mic}</button>
-  <button class="asst__btn asst__btn--send" type="submit" data-send aria-label="Отправить" disabled>${ICON.send}</button>
+  <textarea id="asst-input" rows="1" maxlength="${LIMITS.maxUserChars}" placeholder="${t('Марка, вопрос или список')}" data-input enterkeyhint="send"></textarea>
+  <button class="asst__btn" type="button" data-mic aria-label="${t('Голосовой режим')}" title="${t('Голосовой режим')}">${ICON.mic}</button>
+  <button class="asst__btn asst__btn--send" type="submit" data-send aria-label="${t('Отправить')}" disabled>${ICON.send}</button>
 </form>
 <div class="asst__voice" data-voice hidden>
-  <button class="vbtn" type="button" data-voice-text>${ICON.keyboard}<span>Текст</span></button>
-  <button class="vmic" type="button" data-voice-mic><span class="vmic__ic">${ICON.mic}</span><span data-voice-mic-label>Говорить</span></button>
-  <button class="vbtn" type="button" data-voice-sound>${ICON.sound}<span data-voice-sound-label>Озвучка</span></button>
+  <button class="vbtn" type="button" data-voice-text>${ICON.keyboard}<span>${t('Текст')}</span></button>
+  <button class="vmic" type="button" data-voice-mic><span class="vmic__ic">${ICON.mic}</span><span data-voice-mic-label>${t('Говорить')}</span></button>
+  <button class="vbtn" type="button" data-voice-sound>${ICON.sound}<span data-voice-sound-label>${t('Озвучка')}</span></button>
 </div>
-<p class="asst__fine" data-fine>Ответы строятся по каталогу сайта; характеристики уточняются при расчёте.</p>`;
+<p class="asst__fine" data-fine>${t('Ответы строятся по каталогу сайта; характеристики уточняются при расчёте.')}</p>`;
 
 export function createPanel(deps: PanelDeps) {
   document.getElementById('assistant-panel')?.remove(); // a previous attempt that failed half-way
@@ -155,27 +156,27 @@ export function createPanel(deps: PanelDeps) {
     const attachBtn = $<HTMLButtonElement>('[data-attach]', panel);
     if (attachBtn) attachBtn.disabled = reading || isBusy(state); // lists are matched without the language model
     const busy = isBusy(state);
-    statusEl.textContent = configured === false ? 'не подключён' : statusOverride || STATUS[state];
+    statusEl.textContent = configured === false ? t('не подключён') : statusOverride || t(STATUS[state]);
     const off = configured === false;
     input.disabled = off;
     if (sendBtn.classList.contains('is-stop') !== busy) sendBtn.innerHTML = busy ? ICON.stop : ICON.send;
-    sendBtn.setAttribute('aria-label', busy ? 'Остановить ответ' : 'Отправить');
+    sendBtn.setAttribute('aria-label', busy ? t('Остановить ответ') : t('Отправить'));
     sendBtn.type = busy ? 'button' : 'submit';
     sendBtn.disabled = off || (!busy && !input.value.trim());
     sendBtn.classList.toggle('is-stop', busy);
     micBtn.disabled = off || !support.listen || busy;
-    micBtn.title = support.listen ? 'Голосовой режим' : 'Этот браузер не распознаёт речь';
+    micBtn.title = support.listen ? t('Голосовой режим') : t('Этот браузер не распознаёт речь');
     micBtn.setAttribute('aria-label', micBtn.title);
     const hearing = state === 'listening' || state === 'transcribing';
     voiceMic.disabled = off || busy || !support.listen;
     voiceMic.classList.toggle('is-on', hearing);
-    $('[data-voice-mic-label]', voiceMic)!.textContent = hearing ? 'Готово' : state === 'speaking' ? 'Перебить' : busy ? 'Ждите ответа' : 'Говорить';
+    $('[data-voice-mic-label]', voiceMic)!.textContent = t(hearing ? 'Готово' : state === 'speaking' ? 'Перебить' : busy ? 'Ждите ответа' : 'Говорить');
     const speaking = state === 'speaking';
     voiceSound.disabled = !support.speak;
     voiceSound.classList.toggle('is-stop', speaking);
     voiceSound.classList.toggle('is-on', speaking || speakReplies);
-    $('[data-voice-sound-label]', voiceSound)!.textContent = !support.speak ? 'Нет озвучки' : speaking ? 'Стоп' : speakReplies ? 'Озвучка' : 'Без звука';
-    $$('[data-speak] span', panel).forEach(n => (n.textContent = speaking ? 'Остановить' : 'Озвучить'));
+    $('[data-voice-sound-label]', voiceSound)!.textContent = t(!support.speak ? 'Нет озвучки' : speaking ? 'Стоп' : speakReplies ? 'Озвучка' : 'Без звука');
+    $$('[data-speak] span', panel).forEach(n => (n.textContent = t(speaking ? 'Остановить' : 'Озвучить')));
     $$<HTMLButtonElement>('[data-suggest], [data-pc-inquiry], [data-gc-inquiry], [data-pc-compare], [data-pick-go], [data-retry]', panel).forEach(b => (b.disabled = off || busy));
   }
 
@@ -205,7 +206,7 @@ export function createPanel(deps: PanelDeps) {
     $('[data-welcome]', panel)?.remove();
     const el = document.createElement('div');
     el.className = 'msg msg--u';
-    el.innerHTML = '<p><span class="sr">Вы: </span><span></span></p>';
+    el.innerHTML = `<p><span class="sr">${t('Вы:')} </span><span></span></p>`;
     el.querySelector('p > span:last-child')!.textContent = text;
     log.appendChild(el);
     messages.push({ role: 'user', text, notes: [], el, spoken });
@@ -218,7 +219,7 @@ export function createPanel(deps: PanelDeps) {
     const el = document.createElement('div');
     el.className = 'msg msg--a';
     el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', 'Ответ ассистента');
+    el.setAttribute('aria-label', t('Ответ ассистента'));
     el.innerHTML = '<div class="msg__wait" data-wait><i></i><i></i><i></i><span></span></div>';
     log.appendChild(el);
     const message: Message = { role: 'assistant', text: '', notes: [], el };
@@ -303,7 +304,7 @@ export function createPanel(deps: PanelDeps) {
         if (message.text.trim()) {
           const tools = document.createElement('div');
           tools.className = 'msg__tools';
-          tools.innerHTML = `<button type="button" data-copy>${ICON.copy}<span>Копировать</span></button>${support.speak ? `<button type="button" data-speak>${ICON.sound}<span>Озвучить</span></button>` : ''}`;
+          tools.innerHTML = `<button type="button" data-copy>${ICON.copy}<span>${t('Копировать')}</span></button>${support.speak ? `<button type="button" data-speak>${ICON.sound}<span>${t('Озвучить')}</span></button>` : ''}`;
           el.appendChild(tools);
         }
         follow();
@@ -333,12 +334,12 @@ export function createPanel(deps: PanelDeps) {
   async function runAction(action: UiAction, view: ReturnType<typeof addAssistant>) {
     const { box, note } = view.block(`<p class="act is-pending"><i></i><span></span></p>`, `Действие «${describe(action)}» — выполняется`);
     const row = $('.act', box)!;
-    $('span', row)!.textContent = `${describe(action)} — выполняется`;
+    $('span', row)!.textContent = t('{action} — выполняется', { action: describe(action) });
     const result = await perform(action, ctx);
     row.classList.remove('is-pending');
     row.classList.add(result.ok ? 'is-ok' : 'is-fail');
     $('i', row)!.innerHTML = result.ok ? ICON.ok : ICON.fail;
-    $('span', row)!.textContent = result.ok ? `${result.label} — выполнено` : `${result.label} — не удалось выполнить`;
+    $('span', row)!.textContent = t(result.ok ? '{action} — выполнено' : '{action} — не удалось выполнить', { action: result.label });
     announce($('span', row)!.textContent ?? '');
     if (note) note.text = `Действие «${result.label}» — ${result.ok ? 'выполнено на странице' : 'НЕ выполнено: страница не смогла его выполнить'}`;
   }
@@ -349,7 +350,7 @@ export function createPanel(deps: PanelDeps) {
         view.breakText();
         machine.send('WORKING');
         setStatus(event.phase === 'tool' && event.label ? event.label.toLowerCase() : '');
-        if (!view.message.text || event.phase === 'tool') view.wait(event.phase === 'tool' && event.label ? event.label : 'Обрабатываю запрос');
+        if (!view.message.text || event.phase === 'tool') view.wait(t(event.phase === 'tool' && event.label ? event.label : 'Обрабатываю запрос'));
         follow();
         break;
       case 'retract':
@@ -390,9 +391,9 @@ export function createPanel(deps: PanelDeps) {
         break;
       }
       case 'done':
-        if (event.stop === 'max_tokens') view.block('<p class="msg__meta">Ответ обрезан по длине. Задайте вопрос уже — отвечу точнее.</p>', 'Ответ был обрезан по длине');
-        else if (event.stop === 'refusal') view.block('<p class="msg__meta">С этим запросом помочь не могу. Спросите об изделиях, каталоге или компании.</p>', 'Ассистент отказался отвечать на этот запрос');
-        else if (event.stop === 'limit') view.block('<p class="msg__meta">Остановился: запрос потребовал слишком много шагов. Уточните вопрос.</p>', 'Ответ остановлен по лимиту шагов');
+        if (event.stop === 'max_tokens') view.block(`<p class="msg__meta">${t('Ответ обрезан по длине. Задайте вопрос уже — отвечу точнее.')}</p>`, 'Ответ был обрезан по длине');
+        else if (event.stop === 'refusal') view.block(`<p class="msg__meta">${t('С этим запросом помочь не могу. Спросите об изделиях, каталоге или компании.')}</p>`, 'Ассистент отказался отвечать на этот запрос');
+        else if (event.stop === 'limit') view.block(`<p class="msg__meta">${t('Остановился: запрос потребовал слишком много шагов. Уточните вопрос.')}</p>`, 'Ответ остановлен по лимиту шагов');
         break;
       case 'error':
         break; // reported once, by the turn result below
@@ -412,14 +413,14 @@ export function createPanel(deps: PanelDeps) {
     // a pasted list goes through the same check as a file
     if (!spoken && looksLikeList(text)) {
       addUser(text);
-      return void checkList({ rows: text.split(/\r?\n/).filter(l => l.trim()).map(l => [l]) }, 'вставленный список');
+      return void checkList({ rows: text.split(/\r?\n/).filter(l => l.trim()).map(l => [l]) }, t('вставленный список'));
     }
     addUser(text, spoken);
     const view = addAssistant();
     abort = new AbortController();
     const mine = abort;
     machine.send('SUBMIT');
-    view.wait('Обрабатываю запрос');
+    view.wait(t('Обрабатываю запрос'));
     // in voice mode the answer is read out as it is written, sentence by sentence
     talk = open && panel.dataset.mode === 'voice' && speakReplies && support.speak && !listener ? startTalk() : null;
     const myTalk = talk;
@@ -431,10 +432,10 @@ export function createPanel(deps: PanelDeps) {
     const empty = result.ok && !view.message.text.trim() && !view.message.notes.length && !$('.msg__block', view.el);
     if (!result.ok || empty) myTalk?.stop();
     if (empty) {
-      fail(view, 'Ответ пришёл пустым. Попробуйте переформулировать вопрос.');
+      fail(view, t('Ответ пришёл пустым. Попробуйте переформулировать вопрос.'));
     } else if (result.ok) {
       machine.send('DONE');
-      announce(`Ответ ассистента: ${toPlain(view.message.text).slice(0, 220) || 'показаны данные из каталога'}`);
+      announce(`${t('Ответ ассистента:')} ${toPlain(view.message.text).slice(0, 220) || t('показаны данные из каталога')}`);
       if (!open) deps.setUnread(true);
       if (myTalk?.active) {
         myTalk.end();
@@ -443,7 +444,7 @@ export function createPanel(deps: PanelDeps) {
       }
     } else if (result.aborted) {
       machine.send('CANCEL');
-      view.block('<p class="msg__meta">Ответ остановлен.</p>', 'Пользователь остановил ответ');
+      view.block(`<p class="msg__meta">${t('Ответ остановлен.')}</p>`, 'Пользователь остановил ответ');
     } else {
       if (result.code === 'not_configured') {
         configured = false;
@@ -461,8 +462,8 @@ export function createPanel(deps: PanelDeps) {
     const box = document.createElement('div');
     box.className = 'msg__error';
     box.setAttribute('role', 'alert');
-    box.innerHTML = `<p></p>${configured === false ? '' : '<button type="button" class="chip" data-retry>Повторить</button>'}`;
-    box.firstElementChild!.textContent = partial ? `${message} Часть ответа выше может быть неполной.` : message;
+    box.innerHTML = `<p></p>${configured === false ? '' : `<button type="button" class="chip" data-retry>${t('Повторить')}</button>`}`;
+    box.firstElementChild!.textContent = partial ? `${message} ${t('Часть ответа выше может быть неполной.')}` : message;
     view.el.appendChild(box);
     view.message.notes.push({ text: 'Ответ не был получен полностью из-за ошибки' });
     follow();
@@ -483,7 +484,7 @@ export function createPanel(deps: PanelDeps) {
   /** Matches a list against the catalogue and shows the table to check and correct. */
   async function checkList(input: { rows: string[][] } | { file: { mime: string; data: string } }, name: string) {
     const view = addAssistant();
-    view.wait('file' in input ? 'Читаю документ и ищу позиции в каталоге' : 'Ищу позиции в каталоге');
+    view.wait(t('file' in input ? 'Читаю документ и ищу позиции в каталоге' : 'Ищу позиции в каталоге'));
     reading = true;
     syncControls();
     try {
@@ -492,20 +493,20 @@ export function createPanel(deps: PanelDeps) {
       if (!res.ok || !Array.isArray(data.lines)) {
         const message =
           data.error === 'not_configured'
-            ? 'Прочитать PDF или фото сейчас некому: для этого нужна облачная модель. Сохраните список в Excel или Word, или вставьте его текстом.'
-            : (data.message ?? 'Не удалось обработать список. Попробуйте ещё раз.');
+            ? t('Прочитать PDF или фото сейчас некому: для этого нужна облачная модель. Сохраните список в Excel или Word, или вставьте его текстом.')
+            : t(data.message ?? 'Не удалось обработать список. Попробуйте ещё раз.');
         view.block(`<p class="msg__meta">${message}</p>`, 'Список не удалось обработать');
         return;
       }
       if (!data.lines.length) {
-        view.block('<p class="msg__meta">В файле не нашлось позиций изделий. Если это скан — попробуйте фото получше или список в Excel/Word.</p>', 'В присланном списке не нашлось позиций');
+        view.block(`<p class="msg__meta">${t('В файле не нашлось позиций изделий. Если это скан — попробуйте фото получше или список в Excel/Word.')}</p>`, 'В присланном списке не нашлось позиций');
         return;
       }
       const { box, note } = view.block(specTable(data.lines, name), specNote(data.lines, name));
       Object.assign(box as SpecBox, { lines: data.lines, note });
-      announce(`Список обработан: ${$('[data-spec-sum]', box)?.textContent ?? ''}`);
+      announce(`${t('Список обработан:')} ${$('[data-spec-sum]', box)?.textContent ?? ''}`);
     } catch {
-      view.block('<p class="msg__meta">Сеть недоступна — список не отправлен. Повторите, когда связь восстановится.</p>', 'Список не удалось отправить');
+      view.block(`<p class="msg__meta">${t('Сеть недоступна — список не отправлен. Повторите, когда связь восстановится.')}</p>`, 'Список не удалось отправить');
     } finally {
       reading = false;
       view.end();
@@ -516,11 +517,11 @@ export function createPanel(deps: PanelDeps) {
   async function attach(file: File) {
     if (reading || isBusy(machine.state)) return;
     setNotice();
-    addUser(`Файл: ${file.name}`);
+    addUser(`${t('Файл:')} ${file.name}`);
     const got = await readFile(file);
     if ('error' in got) {
       const view = addAssistant();
-      view.block(`<p class="msg__meta">${got.error}</p>`, `Файл «${file.name}» не прочитан`);
+      view.block(`<p class="msg__meta">${t(got.error)}</p>`, `Файл «${file.name}» не прочитан`);
       view.end();
       return;
     }
@@ -573,8 +574,8 @@ export function createPanel(deps: PanelDeps) {
     const found = box.lines.filter(l => l.status === 'found').length;
     const choose = box.lines.filter(l => l.status === 'choose').length;
     const missing = box.lines.filter(l => l.status === 'missing').length;
-    $('[data-spec-sum]', box)!.textContent = [`найдено ${found} из ${box.lines.length}`, choose ? `уточнить марку: ${choose}` : '', missing ? `нет в каталоге: ${missing}` : ''].filter(Boolean).join(' · ');
-    if (box.note) box.note.text = specNote(box.lines, $('.spec__t', box)?.textContent?.replace(/^Список из файла «|»$/g, '') ?? 'файл');
+    $('[data-spec-sum]', box)!.textContent = [t('найдено {found} из {n}', { found, n: box.lines.length }), choose ? `${t('уточнить марку')}: ${choose}` : '', missing ? `${t('нет в каталоге')}: ${missing}` : ''].filter(Boolean).join(' · ');
+    if (box.note) box.note.text = specNote(box.lines, $<HTMLElement>('.spec__t', box)?.dataset.specFile ?? 'файл');
   });
 
   /** whether the server delivers requests to the sales department (asked once) */
@@ -599,23 +600,23 @@ export function createPanel(deps: PanelDeps) {
     field('name').classList.toggle('is-error', !name);
     field('phone').classList.toggle('is-error', bad === field('phone'));
     if (bad) {
-      status.textContent = 'Укажите имя и телефон — по ним с вами свяжутся.';
+      status.textContent = t('Укажите имя и телефон — по ним с вами свяжутся.');
       bad.focus();
       return;
     }
     const submitBtn = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
     submitBtn.disabled = true;
-    status.textContent = 'Отправляем…';
+    status.textContent = t('Отправляем…');
     try {
       const body = { name, phone, company: field('company').value.trim(), website: field('website').value, message: filledLetter($<HTMLTextAreaElement>('[data-letter-text]', letter)!.value), source: 'assistant', page: location.href };
       const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error(String(r.status));
-      form.replaceChildren(Object.assign(document.createElement('p'), { className: 'letter__done', textContent: 'Письмо отправлено в отдел продаж. С вами свяжутся по указанному телефону.' }));
+      form.replaceChildren(Object.assign(document.createElement('p'), { className: 'letter__done', textContent: t('Письмо отправлено в отдел продаж. С вами свяжутся по указанному телефону.') }));
       const msg = messages.find(m => m.el.contains(letter));
       msg?.notes.push({ text: 'Пользователь отправил письмо с заявкой в отдел продаж через ассистента' });
-      announce('Письмо отправлено');
+      announce(t('Письмо отправлено'));
     } catch {
-      status.textContent = 'Не удалось отправить. Скопируйте письмо или позвоните: +7 777 684 60 70.';
+      status.textContent = t('Не удалось отправить. Скопируйте письмо или позвоните: {phone}.', { phone: '+7 777 684 60 70' });
       submitBtn.disabled = false;
     }
   });
@@ -627,13 +628,13 @@ export function createPanel(deps: PanelDeps) {
       const view = addAssistant();
       const { body } = buildLetter(box.lines);
       view.block(letterCard(body, await leadReady()), `Показан черновик письма в компанию по списку (${box.lines.length} поз.); пользователь заполняет свои данные сам`);
-      if (open) view.block(`<p class="msg__meta">В ${open} строк${open === 1 ? 'е' : 'ах'} марка не выбрана — они вошли в письмо как в файле, с просьбой уточнить.</p>`);
+      if (open) view.block(`<p class="msg__meta">${t(open === 1 ? 'В {n} строке марка не выбрана — она вошла в письмо как в файле, с просьбой уточнить.' : 'В {n} строках марка не выбрана — они вошли в письмо как в файле, с просьбой уточнить.', { n: open })}</p>`);
       view.end();
-      announce('Черновик письма готов');
+      announce(t('Черновик письма готов'));
       return true;
     }
     if (btn.matches('[data-spec-form]') && box?.lines) {
-      if (!fillForm(formText(box.lines), ctx)) setNotice('Форма заявки на странице не найдена.');
+      if (!fillForm(formText(box.lines), ctx)) setNotice(t('Форма заявки на странице не найдена.'));
       return true;
     }
     const letter = btn.closest<HTMLElement>('[data-letter]');
@@ -641,10 +642,10 @@ export function createPanel(deps: PanelDeps) {
     if (btn.matches('[data-letter-copy]')) {
       try {
         await navigator.clipboard.writeText(text);
-        setNotice('Письмо скопировано.');
+        setNotice(t('Письмо скопировано.'));
       } catch {
         $<HTMLTextAreaElement>('[data-letter-text]', letter!)!.select();
-        setNotice('Скопируйте выделенный текст: Ctrl+C.');
+        setNotice(t('Скопируйте выделенный текст: Ctrl+C.'));
       }
       return true;
     }
@@ -660,7 +661,7 @@ export function createPanel(deps: PanelDeps) {
       return true;
     }
     if (btn.matches('[data-letter-form]')) {
-      if (!fillForm(text, ctx)) setNotice('Форма заявки на странице не найдена.');
+      if (!fillForm(text, ctx)) setNotice(t('Форма заявки на странице не найдена.'));
       return true;
     }
     return false;
@@ -689,8 +690,8 @@ export function createPanel(deps: PanelDeps) {
       onEnd(reason) {
         if (talk === s) talk = null;
         if (machine.state === 'speaking') machine.send('SPEAK_END');
-        if (reason === 'no-voice') setNotice('В браузере нет русского голоса — ответ показан только текстом.');
-        else if (reason === 'failed') setNotice('Не удалось озвучить ответ — он показан текстом.');
+        if (reason === 'no-voice') setNotice(t('В браузере нет русского голоса — ответ показан только текстом.'));
+        else if (reason === 'failed') setNotice(t('Не удалось озвучить ответ — он показан текстом.'));
         syncControls();
       },
     });
@@ -706,8 +707,8 @@ export function createPanel(deps: PanelDeps) {
       onWord: length => wire.pluck(0.35 + length / 14),
       onEnd(reason) {
         if (machine.state === 'speaking') machine.send('SPEAK_END');
-        if (reason === 'no-voice') setNotice('В браузере нет русского голоса — ответ показан только текстом.');
-        else if (reason === 'failed') setNotice('Не удалось озвучить ответ — он показан текстом.');
+        if (reason === 'no-voice') setNotice(t('В браузере нет русского голоса — ответ показан только текстом.'));
+        else if (reason === 'failed') setNotice(t('Не удалось озвучить ответ — он показан текстом.'));
         syncControls();
       },
     });
@@ -720,7 +721,7 @@ export function createPanel(deps: PanelDeps) {
     if (listener || isBusy(machine.state) || !support.listen) return;
     stopSpeaking();
     setNotice();
-    setCaption('Жду доступа к микрофону…');
+    setCaption(t('Жду доступа к микрофону…'));
     let ended = false;
     const ears = serverEars ? hear : listen;
     const started = ears({
@@ -728,8 +729,8 @@ export function createPanel(deps: PanelDeps) {
       onStart(analyser) {
         machine.send('LISTEN_START');
         wire.setAnalyser(analyser);
-        setCaption('Говорите — я слушаю');
-        if (!analyser) setNotice('Микрофон включён. Форма сигнала в этом браузере недоступна, поэтому провод неподвижен.');
+        setCaption(t('Говорите — я слушаю'));
+        if (!analyser) setNotice(t('Микрофон включён. Форма сигнала в этом браузере недоступна, поэтому провод неподвижен.'));
       },
       onInterim: text => setCaption(text),
       onSpeechEnd: () => machine.send('SPEECH_END'),
@@ -739,14 +740,14 @@ export function createPanel(deps: PanelDeps) {
         wire.setAnalyser(null);
         if ('error' in result) {
           machine.send(result.error === 'no-speech' ? 'LISTEN_CANCEL' : 'LISTEN_FAIL');
-          setCaption(LISTEN_MESSAGES[result.error]);
-          announce(LISTEN_MESSAGES[result.error]);
+          setCaption(t(LISTEN_MESSAGES[result.error]));
+          announce(t(LISTEN_MESSAGES[result.error]));
         } else if (result.text && configured !== false) {
           setCaption(result.text);
           void submit(result.text, true);
         } else {
           machine.send('LISTEN_CANCEL');
-          setCaption('Микрофон выключен');
+          setCaption(t('Микрофон выключен'));
         }
         syncControls();
       },
@@ -768,7 +769,7 @@ export function createPanel(deps: PanelDeps) {
       setNotice();
       if (finePointer) input.focus({ preventScroll: true });
     } else {
-      setCaption('Нажмите «Говорить» и задайте вопрос');
+      setCaption(t('Нажмите «Говорить» и задайте вопрос'));
       voiceMic.focus({ preventScroll: true });
     }
     // the stage changes height: refit the canvas while it moves, then once more at rest
@@ -828,7 +829,7 @@ export function createPanel(deps: PanelDeps) {
   const renderTray = () => {
     const marks = [...selected.values()];
     tray.hidden = !marks.length;
-    $('[data-pick-text]', tray)!.textContent = marks.length < 2 ? `${marks.join(', ')} — выберите ещё одну опору` : marks.join(', ');
+    $('[data-pick-text]', tray)!.textContent = marks.length < 2 ? `${marks.join(', ')} — ${t('выберите ещё одну опору')}` : marks.join(', ');
     $<HTMLButtonElement>('[data-pick-go]', tray)!.hidden = marks.length < 2;
     $$('.pc', log).forEach(card => {
       const on = selected.has(card.dataset.slug!);
@@ -843,7 +844,7 @@ export function createPanel(deps: PanelDeps) {
     const marks = [...selected.values()];
     selected.clear();
     renderTray();
-    void submit(`Сравните опоры ${marks.join(', ')}`);
+    void submit(t('Сравните опоры {marks}', { marks: marks.join(', ') }));
   });
 
   log.addEventListener('click', async e => {
@@ -857,14 +858,14 @@ export function createPanel(deps: PanelDeps) {
     if (card && btn.matches('[data-gc-open]')) {
       const action: UiAction = card.dataset.kind === 'tower' ? { kind: 'open_tower', slug: card.dataset.slug!, mark: card.dataset.mark! } : { kind: 'open_item', slug: card.dataset.slug!, mark: card.dataset.mark! };
       const result = await perform(action, ctx);
-      if (!result.ok) setNotice(`Не удалось открыть лист ${action.mark}.`);
+      if (!result.ok) setNotice(t('Не удалось открыть лист {mark}.', { mark: action.mark }));
       return;
     }
-    if (card && btn.matches('[data-gc-inquiry]')) return void submit(`Добавьте в заявку на расчёт: ${card.dataset.name} (${card.dataset.mark})`);
+    if (card && btn.matches('[data-gc-inquiry]')) return void submit(t('Добавьте в заявку на расчёт: {name} ({mark})', { name: tName(card.dataset.name ?? '', card.dataset.mark), mark: card.dataset.mark ?? '' }));
     if (card && btn.matches('[data-pc-open]')) {
       const action: UiAction = { kind: 'open_tower', slug: card.dataset.slug!, mark: card.dataset.mark! };
       const result = await perform(action, ctx);
-      if (!result.ok) setNotice(`Не удалось открыть лист ${action.mark}.`);
+      if (!result.ok) setNotice(t('Не удалось открыть лист {mark}.', { mark: action.mark }));
       return;
     }
     if (card && btn.matches('[data-pc-compare]')) {
@@ -876,11 +877,11 @@ export function createPanel(deps: PanelDeps) {
       }
       return renderTray();
     }
-    if (card && btn.matches('[data-pc-inquiry]')) return void submit(`Подготовьте заявку на расчёт: опора ${card.dataset.mark}`);
+    if (card && btn.matches('[data-pc-inquiry]')) return void submit(t('Подготовьте заявку на расчёт: опора {mark}', { mark: card.dataset.mark ?? '' }));
     if (btn.matches('[data-cmp-page]')) {
       const box = btn.closest<HTMLElement>('.cmpc')!;
       const result = await perform({ kind: 'compare', slugs: box.dataset.slugs!.split(','), marks: box.dataset.marks!.split('|') }, ctx);
-      if (!result.ok) setNotice('Не удалось открыть сравнение на странице.');
+      if (!result.ok) setNotice(t('Не удалось открыть сравнение на странице.'));
       return;
     }
     const inq = btn.closest<HTMLElement & { draft?: InquiryDraft; note?: Note | null }>('.msg__block');
@@ -894,14 +895,14 @@ export function createPanel(deps: PanelDeps) {
       if (!apply) {
         hint.focus({ preventScroll: true });
         card.classList.add('is-off');
-        hint.textContent = 'Черновик отменён. В форму ничего не перенесено.';
+        hint.textContent = t('Черновик отменён. В форму ничего не перенесено.');
         if (inq.note) inq.note.text = 'Пользователь отменил черновик заявки';
         return;
       }
       const ok = applyDraft(inq.draft, ctx);
       card.classList.add(ok ? 'is-done' : 'is-off');
       if (!ok) hint.focus({ preventScroll: true });
-      hint.textContent = ok ? 'Перенесено в форму. Укажите имя и телефон и нажмите «Отправить запрос» — заявку отправляете вы.' : 'Не удалось найти форму заявки на странице. Позвоните: +7 777 684 60 70.';
+      hint.textContent = ok ? t('Перенесено в форму. Укажите имя и телефон и нажмите «Отправить запрос» — заявку отправляете вы.') : t('Не удалось найти форму заявки на странице. Позвоните: {phone}.', { phone: '+7 777 684 60 70' });
       if (inq.note) inq.note.text = ok ? 'Пользователь перенёс черновик в форму заявки на сайте; заявка ещё не отправлена — её отправляет сам пользователь' : 'Перенести черновик в форму не удалось';
       return;
     }
@@ -912,12 +913,12 @@ export function createPanel(deps: PanelDeps) {
       const label = $('span', btn)!;
       try {
         await navigator.clipboard.writeText(toPlain(message.text));
-        label.textContent = 'Скопировано';
-        announce('Ответ скопирован');
+        label.textContent = t('Скопировано');
+        announce(t('Ответ скопирован'));
       } catch {
-        label.textContent = 'Не удалось скопировать';
+        label.textContent = t('Не удалось скопировать');
       }
-      setTimeout(() => (label.textContent = 'Копировать'), 1600);
+      setTimeout(() => (label.textContent = t('Копировать')), 1600);
     }
   });
 
@@ -933,7 +934,7 @@ export function createPanel(deps: PanelDeps) {
     setNotice();
     machine.send('RESET');
     if (!$('[data-welcome]', panel)) {
-      log.insertAdjacentHTML('afterbegin', `<div class="welcome" data-welcome><p class="welcome__t">Назовите изделие или спросите о&nbsp;заводе</p><p class="welcome__lead">Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.</p><ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${s}${ICON.arrow}</button></li>`).join('')}</ul></div>`);
+      log.insertAdjacentHTML('afterbegin', `<div class="welcome" data-welcome><p class="welcome__t">${t('Назовите изделие или спросите о&nbsp;заводе')}</p><p class="welcome__lead">${t('Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.')}</p><ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${t(s)}${ICON.arrow}</button></li>`).join('')}</ul></div>`);
     }
     if (configured === false) showOffline();
     syncControls();
@@ -958,7 +959,7 @@ export function createPanel(deps: PanelDeps) {
   function showOffline() {
     const welcome = $('[data-welcome]', panel);
     if (welcome && !$('.welcome__off', welcome)) {
-      welcome.insertAdjacentHTML('afterbegin', '<p class="welcome__off" role="status">Ассистент ещё не подключён к языковой модели, поэтому отвечать не может. Каталог и форма заявки на сайте работают как обычно.</p>');
+      welcome.insertAdjacentHTML('afterbegin', `<p class="welcome__off" role="status">${t('Ассистент ещё не подключён к языковой модели, поэтому отвечать не может. Каталог и форма заявки на сайте работают как обычно.')}</p>`);
     }
     syncControls();
   }

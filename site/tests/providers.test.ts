@@ -75,4 +75,20 @@ describe('answer language', () => {
     await runTurn({ client: createOpenAIClient({ apiKey: 'k', fetch }), model: 'm', effort: 'low', history: [{ role: 'user', content: 'Нужна траверса ТМ-56' }], emit: () => {} });
     expect(body.input[0].content).toBe('Нужна траверса ТМ-56');
   });
+
+  it('answers a message without words of its own in the language of the page', async () => {
+    let body: { input: { role: string; content: string }[] } = { input: [] };
+    const fetch = (async (_u: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return sse([{ type: 'response.output_text.delta', delta: 'Ok.' }, { type: 'response.completed', response: { id: 'r', status: 'completed' } }]);
+    }) as unknown as typeof globalThis.fetch;
+    const run = (content: string, pageLang: 'ru' | 'kk' | 'en') => runTurn({ client: createOpenAIClient({ apiKey: 'k', fetch }), model: 'm', effort: 'low', history: [{ role: 'user', content }], pageLang, emit: () => {} });
+    await run('П110-2', 'en');
+    expect(body.input[0].content).toMatch(/^\[Interface: the visitor writes in English/);
+    await run('П110-2', 'kk');
+    expect(body.input[0].content).toMatch(/^\[Интерфейс: келуші қазақша/);
+    // the visitor's own words win over the page
+    await run('Нужна траверса ТМ-56', 'en');
+    expect(body.input[0].content).toBe('Нужна траверса ТМ-56');
+  });
 });

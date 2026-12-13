@@ -9,6 +9,7 @@ function detectLang(text) {
 	const cyr = (t.match(/\p{Script=Cyrillic}/gu) ?? []).length;
 	const lat = (t.match(/[A-Za-z]/g) ?? []).length;
 	if (!cyr && !lat) return null;
+	if (!/\p{Ll}{2,}/u.test(t)) return null;
 	if (cyr >= lat) {
 		if (KAZAKH_LETTERS.test(t)) return "kk";
 		return (t.match(KAZAKH_WORDS) ?? []).length >= 2 ? "kk" : "ru";

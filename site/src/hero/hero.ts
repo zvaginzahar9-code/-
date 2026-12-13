@@ -1,6 +1,7 @@
 import { gsap, ScrollTrigger } from '../core/smooth';
 import { $, $$, isNarrow, reducedMotion, idle, clamp } from '../core/env';
 import { buildTower, elevationPath, DEFAULT_TOWER, halfWidth } from '../tower/model';
+import { t } from '../i18n/i18n';
 
 export interface HeroLayout {
   w: number;
@@ -12,7 +13,7 @@ export interface HeroLayout {
   groundY: number;
 }
 
-export const PHASES = ['КМД', 'Сборка', 'Цинкование', 'Линия'];
+const PHASES = () => [t('КМД'), t('Сборка'), t('Цинкование'), t('Линия')];
 /** progress boundaries of the four phases */
 export const PHASE_AT = [0, 0.2, 0.55, 0.78, 1];
 
@@ -112,7 +113,7 @@ export function initHero() {
     let i = 0;
     while (i < 3 && p >= PHASE_AT[i + 1]) i++;
     phases.forEach((ph, k) => ph.classList.toggle('is-active', k === i));
-    stageLabel.textContent = PHASES[i];
+    stageLabel.textContent = PHASES()[i];
     sheetLabel.textContent = String(i + 1);
     bar.style.transform = `scaleX(${p})`;
     // dims belong to the drawing phase; they fade as the tower is assembled

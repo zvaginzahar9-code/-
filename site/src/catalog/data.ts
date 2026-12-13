@@ -30,4 +30,3 @@ export const KV = [35, 110, 220, 330, 500];
 
 export { normMark, esc } from './text.ts';
 
-export const kvLabel = (kv: number) => `Стальная опора ВЛ ${kv} кВ`;

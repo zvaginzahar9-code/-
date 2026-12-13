@@ -1,6 +1,7 @@
 import map from '../data/kz-map.json';
 import { gsap } from '../core/smooth';
 import { $, $$, reducedMotion } from '../core/env';
+import { t as tx } from '../i18n/i18n';
 
 type Node = { name: string; x: number; y: number };
 const nodes = map.nodes as Record<string, Node>;
@@ -18,7 +19,7 @@ export function initMap() {
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', `-20 -20 ${map.w + 40} ${map.h + 40}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Схема: трассы проектов на карте Казахстана, офис в Караганде');
+  svg.setAttribute('aria-label', tx('Схема: трассы проектов на карте Казахстана, офис в Караганде'));
   const mk = (tag: string, attrs: Record<string, string | number>, parent: Element = svg) => {
     const n = document.createElementNS(ns, tag);
     for (const k in attrs) n.setAttribute(k, String(attrs[k]));
@@ -63,7 +64,7 @@ export function initMap() {
   const g = mk('g', { class: 'hq' });
   mk('rect', { x: hq.x - 6, y: hq.y - 6, width: 12, height: 12, transform: `rotate(45 ${hq.x} ${hq.y})` }, g);
   const t = mk('text', { x: hq.x + 12, y: hq.y + 5 }, g);
-  t.textContent = 'Караганда — завод';
+  t.textContent = tx('Караганда — завод');
   host.appendChild(svg);
 
   // routes are laid like cable: drawn one after another when the map scrolls in

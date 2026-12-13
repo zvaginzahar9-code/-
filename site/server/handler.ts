@@ -1,11 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ErrorCode, ServerEvent } from '../src/assistant/protocol.ts';
-import { SSE_HEADERS, USER_MESSAGES, clientKey, createRateLimiter, encodeEvent, errorResponse, originAllowed, parseBody, readConfig, trimHistory, type AssistantConfig } from './http.ts';
+import { SSE_HEADERS, USER_MESSAGES, clientKey, createRateLimiter, encodeEvent, errorResponse, originAllowed, pageLang, parseBody, readConfig, trimHistory, type AssistantConfig } from './http.ts';
 import { createAnthropicClient } from './anthropic.ts';
 import { createGeminiClient } from './gemini.ts';
 import { createOpenAIClient } from './openai.ts';
 import { ProviderError, createOllamaClient } from './ollama.ts';
 import { runTurn, type ModelClient, type TurnLimits } from './orchestrator.ts';
+import type { Lang } from '../src/assistant/lang.ts';
 
 /**
  * POST /api/chat — one assistant turn, streamed as server-sent events.
@@ -75,8 +76,11 @@ export async function handle(request: Request, deps: HandlerDeps = {}): Promise<
   }
   if (raw.length > MAX_BODY_BYTES) return errorResponse('bad_request');
   let history;
+  let lang: Lang | null = null;
   try {
-    history = parseBody(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    history = parseBody(parsed);
+    lang = pageLang(parsed);
   } catch {
     history = null;
   }
@@ -107,7 +111,7 @@ export async function handle(request: Request, deps: HandlerDeps = {}): Promise<
         }
       };
       try {
-        const report = await runTurn({ client, model: config.model, effort: config.effort, history: turn, emit, signal: abort.signal, ...(local ? { limits: LOCAL.limits } : {}) });
+        const report = await runTurn({ client, model: config.model, effort: config.effort, history: turn, pageLang: lang, emit, signal: abort.signal, ...(local ? { limits: LOCAL.limits } : {}) });
         // operational log: no message text, no client address
         console.log(JSON.stringify({ evt: 'assistant_turn', provider: config.provider, model: config.model, ...(local ? { toolMode: config.ollama.toolMode } : {}), ms: Date.now() - started, ...report }));
       } catch (err) {

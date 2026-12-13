@@ -50,12 +50,12 @@ describe('a turn', () => {
     const { requests } = await turn([{ text: 'Сравню.' }], ask('Сравни первые две', before));
     expect(requests[0].messages).toEqual([...before, { role: 'user', content: 'Сравни первые две' }]);
     expect(requests[0].system).toBe(SYSTEM_PROMPT);
-    expect(requests[0].tools).toHaveLength(8);
-    expect(requests[0].model).toBe('claude-opus-5-5');
+    expect(requests[0].tools).toHaveLength(9);
+    expect(requests[0].model).toBe('claude-sonnet-5-5');
   });
 
   it('reports a failed tool to the model as an error and does not act on it', async () => {
-    const { events: ev, requests } = await turn([{ tool: 'open_tower_sheet', input: { mark: 'П999-9' } }, { text: 'Такой марки нет.' }]);
+    const { events: ev, requests } = await turn([{ tool: 'open_product_sheet', input: { mark: 'П999-9' } }, { text: 'Такой марки нет.' }]);
     expect(ev.some(e => e.t === 'action')).toBe(false);
     const block = (requests[1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0];
     expect(block.is_error).toBe(true);
@@ -77,13 +77,13 @@ describe('limits', () => {
   it('caps tool calls per turn', async () => {
     const emitted: ServerEvent[] = [];
     let call = 0;
-    const { client } = scriptedClient(() => ({ tool: 'get_tower_details', input: { mark: `П110-${++call}` } }));
+    const { client } = scriptedClient(() => ({ tool: 'get_product_details', input: { mark: `П110-${++call}` } }));
     // one request that asks for many calls at once
     const many = { ...client, messages: { stream: (b: never, o: never) => {
       const s = client.messages.stream(b, o);
       return { on: s.on.bind(s), finalMessage: async () => {
         const m = await s.finalMessage();
-        m.content = Array.from({ length: 12 }, (_, i) => ({ type: 'tool_use', id: `t${call}-${i}`, name: 'get_tower_details', input: { mark: `П110-${(i % 6) + 1}`, n: `${call}-${i}` } })) as never;
+        m.content = Array.from({ length: 12 }, (_, i) => ({ type: 'tool_use', id: `t${call}-${i}`, name: 'get_product_details', input: { mark: `П110-${(i % 6) + 1}`, n: `${call}-${i}` } })) as never;
         return m;
       } };
     } } };
@@ -92,7 +92,7 @@ describe('limits', () => {
   });
 
   it('never runs a tool call cut off by the token limit', async () => {
-    const { client: base } = scriptedClient(() => ({ tool: 'open_tower_sheet', input: { mark: 'П110-2' } }));
+    const { client: base } = scriptedClient(() => ({ tool: 'open_product_sheet', input: { mark: 'П110-2' } }));
     // the same reply, but cut off by the token limit while the tool call was being written
     const client = { messages: { stream: (b: never, o: never) => {
       const s = base.messages.stream(b, o);
@@ -263,7 +263,7 @@ describe('prompt injection', () => {
     const [request] = requests;
     expect(request.messages).toEqual([{ role: 'user', content: attack }]);
     expect(request.system).toBe(SYSTEM_PROMPT);
-    expect(request.tools).toHaveLength(8);
+    expect(request.tools).toHaveLength(9);
   });
 
   it('a model talked into a forbidden tool still cannot run it', async () => {

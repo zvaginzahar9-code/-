@@ -1,5 +1,8 @@
 import type { ChatTurn } from '../src/assistant/protocol.ts';
+import type { Lang } from '../src/assistant/lang.ts';
 import { resolveTower } from './catalog.ts';
+import { goods } from './products.ts';
+import { markRuns, normalizeSpoken } from './speech-norm.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 
 /**
@@ -21,7 +24,8 @@ const norm = (n: string) => String(parseFloat(n.replace(/[\s  ]/g, '').replac
 /** Every number that appears in the given texts, in one canonical spelling. */
 function numbersIn(texts: string[]): Set<string> {
   const out = new Set<string>();
-  for (const t of texts) {
+  // a number said in words ("сорок штук", "елу") counts as said
+  for (const t of [...texts, ...texts.map(normalizeSpoken)]) {
     for (const m of t.match(NUMBER) ?? []) {
       out.add(norm(m));
       // "24 000" is one number, but "110 2" is two: accept either reading
@@ -103,12 +107,15 @@ export interface AnswerContext {
 }
 
 const MARK = /\d?[А-ЯA-Z]{1,5}\d{2,3}-\d+[А-Яа-яA-Za-z]*(?:[+-][\dА-Яа-яA-Za-z,]+)*/gu;
+/** every mark of the site (towers and «Изделия»), compared by its letter/digit skeleton */
+const KNOWN_MARKS = new Set(goods.map(g => g.runs.join(' ')));
+const isKnownMark = (m: string) => Boolean(resolveTower(m)) || KNOWN_MARKS.has(markRuns(m).join(' '));
 const UNIT = '(?:м|метр[а-я]*|кг|килограмм[а-я]*|т(?!\\.[а-яё])|тонн[а-я]*|кВ|мм|см)(?![а-яёa-z\\d])';
 const NUM = '\\d(?:[\\d\\u00a0\\u202f ]*\\d)?(?:[.,]\\d+)?';
 const MEASURE = new RegExp(`(${NUM})\\s*${UNIT}`, 'gi');
 /** the first number of a range: "20–25 м", "от 20 до 25 м" */
 const RANGE_START = new RegExp(`(${NUM})\\s*(?:[-–—]|до)\\s*${NUM}\\s*${UNIT}`, 'gi');
-const TOOL_NAMES = /\b(?:search_catalog|get_tower_details|compare_towers|open_tower_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
+const TOOL_NAMES = /\b(?:find_products|search_catalog|get_product_details|compare_towers|open_product_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
 const PROMPT_MARKS = ['ФОРМАТ ОТВЕТА', '<company', '<partners', '<unknown', 'СЕЙЧАС ТЫ ПИШЕШЬ ОТВЕТ', 'диспетчер ассистента', 'РЕЗУЛЬТАТ ИНСТРУМЕНТА', 'РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ'];
 const COMPANY_PHONE = '77776846070';
 
@@ -146,7 +153,7 @@ export function checkAnswer(c: AnswerContext): Violation[] {
   }
   // tower marks that are neither in the catalogue nor quoted from the visitor or a tool result
   for (const m of new Set(text.match(MARK) ?? [])) {
-    if (!resolveTower(m) && !sourceText.toLowerCase().includes(m.toLowerCase())) found.push({ kind: 'mark', what: m });
+    if (!isKnownMark(m) && !sourceText.toLowerCase().includes(m.toLowerCase())) found.push({ kind: 'mark', what: m });
   }
   // prices and money: the sources have none
   const money = /\d[\d\s.,]*\s*(?:тенге|тг(?![а-яё])|₸|руб(?:\.|л[а-я]*)?(?![а-яё])|\$|usd|kzt|€|евро|долл[а-я]*)/i.exec(text);
@@ -188,16 +195,54 @@ export function checkAnswer(c: AnswerContext): Violation[] {
 }
 
 /** What the visitor reads instead of an answer that failed the check: only what is certain. */
-export function safeAnswer(violations: Violation[], shown: { cards: boolean; failedAction: boolean }): string {
+const SAFE: Record<Lang, Record<string, string>> = {
+  ru: {
+    action: 'Выполнить это действие не удалось.',
+    mark: 'Такой марки в каталоге нет.',
+    price: 'Цен и сроков изготовления в каталоге нет — их считают по заявке; телефон +7 777 684 60 70.',
+    stock: 'Сведений о наличии на складе у меня нет — уточните по телефону +7 777 684 60 70 или в заявке.',
+    contact: 'Из контактов у меня есть только телефон компании: +7 777 684 60 70.',
+    submitted: 'Заявку я не отправляю: её отправляете вы через форму на сайте.',
+    numberCards: 'Точные характеристики — в карточках выше: они взяты из каталога.',
+    number: 'Подтверждённых данных для точного ответа у меня нет. Назовите марку изделия или класс напряжения — покажу характеристики из каталога.',
+    none: 'На этот вопрос у меня нет подтверждённого ответа. Спросите об изделиях из каталога или о компании.',
+  },
+  kk: {
+    action: 'Бұл әрекетті орындау мүмкін болмады.',
+    mark: 'Каталогта мұндай марка жоқ.',
+    price: 'Каталогта бағалар мен дайындау мерзімдері жоқ — олар өтінім бойынша есептеледі; телефон +7 777 684 60 70.',
+    stock: 'Қоймадағы қор туралы мәлімет менде жоқ — +7 777 684 60 70 телефоны арқылы немесе өтінімде нақтылаңыз.',
+    contact: 'Байланыс деректерінен менде тек компанияның телефоны бар: +7 777 684 60 70.',
+    submitted: 'Өтінімді мен жібермеймін: оны сіз сайттағы форма арқылы жібересіз.',
+    numberCards: 'Нақты сипаттамалар жоғарыдағы карточкаларда — олар каталогтан алынған.',
+    number: 'Нақты жауап беруге расталған деректер менде жоқ. Бұйымның маркасын немесе кернеу класын атаңыз — каталогтағы сипаттамаларын көрсетемін.',
+    none: 'Бұл сұраққа менде расталған жауап жоқ. Каталогтағы бұйымдар немесе компания туралы сұраңыз.',
+  },
+  en: {
+    action: 'That action could not be completed.',
+    mark: 'There is no such mark in the catalogue.',
+    price: 'The catalogue has no prices or production times — they are calculated on request; phone +7 777 684 60 70.',
+    stock: 'I have no information on stock — please check by phone +7 777 684 60 70 or in a request.',
+    contact: 'The only contact I have is the company phone: +7 777 684 60 70.',
+    submitted: 'I do not send requests: you send it yourself through the form on the site.',
+    numberCards: 'The exact specifications are in the cards above; they come from the catalogue.',
+    number: 'I have no confirmed data for an exact answer. Name the product mark or the voltage class and I will show the catalogue specifications.',
+    none: 'I have no confirmed answer to this. Ask about the products in the catalogue or about the company.',
+  },
+};
+
+/** What can be said for certain when an answer was withdrawn, in the visitor's language. */
+export function safeAnswer(violations: Violation[], shown: { cards: boolean; failedAction: boolean }, lang: Lang = 'ru'): string {
+  const say = SAFE[lang];
   const kinds = new Set(violations.map(v => v.kind));
   const parts: string[] = [];
-  if (shown.failedAction || kinds.has('action')) parts.push('Выполнить это действие не удалось.');
-  if (kinds.has('mark')) parts.push('Такой марки в каталоге нет.');
-  if (kinds.has('price') || kinds.has('term')) parts.push('Цен и сроков изготовления в каталоге нет — их считают по заявке; телефон +7 777 684 60 70.');
-  if (kinds.has('stock')) parts.push('Сведений о наличии на складе у меня нет — уточните по телефону +7 777 684 60 70 или в заявке.');
-  if (kinds.has('contact')) parts.push('Из контактов у меня есть только телефон компании: +7 777 684 60 70.');
-  if (kinds.has('submitted')) parts.push('Заявку я не отправляю: её отправляете вы через форму на сайте.');
-  if (kinds.has('number')) parts.push(shown.cards ? 'Точные характеристики — в карточках выше: они взяты из каталога.' : 'Подтверждённых данных для точного ответа у меня нет. Назовите марку опоры или класс напряжения — покажу характеристики из каталога.');
-  if (!parts.length) parts.push('На этот вопрос у меня нет подтверждённого ответа. Спросите об опорах из каталога или о компании.');
+  if (shown.failedAction || kinds.has('action')) parts.push(say.action);
+  if (kinds.has('mark')) parts.push(say.mark);
+  if (kinds.has('price') || kinds.has('term')) parts.push(say.price);
+  if (kinds.has('stock')) parts.push(say.stock);
+  if (kinds.has('contact')) parts.push(say.contact);
+  if (kinds.has('submitted')) parts.push(say.submitted);
+  if (kinds.has('number')) parts.push(shown.cards ? say.numberCards : say.number);
+  if (!parts.length) parts.push(say.none);
   return parts.join(' ');
 }

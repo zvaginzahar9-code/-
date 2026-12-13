@@ -2,7 +2,7 @@
  * The assistant's launcher. It is the only assistant code in the main bundle: the panel,
  * its styles and the voice services load on first use.
  */
-export function initAssistant(loadCatalog: () => Promise<void>) {
+export function initAssistant(loadCatalog: () => Promise<void>, loadItems: () => Promise<void>) {
   const launcher = document.createElement('button');
   launcher.type = 'button';
   launcher.className = 'launch';
@@ -16,7 +16,7 @@ export function initAssistant(loadCatalog: () => Promise<void>) {
       <rect class="launch__node" x="2" y="5" width="6" height="6" transform="rotate(45 5 8)" />
       <rect x="36" y="5" width="6" height="6" transform="rotate(45 39 8)" />
     </svg>
-    <span class="launch__text"><b>Навигатор</b><span data-launch-hint>Спросить об опорах</span></span>
+    <span class="launch__text"><b>Навигатор</b><span data-launch-hint>Найти изделие или спросить</span></span>
     <i class="launch__dot" aria-hidden="true"></i>`;
   document.body.appendChild(launcher);
   const hint = launcher.querySelector<HTMLElement>('[data-launch-hint]')!;
@@ -27,9 +27,10 @@ export function initAssistant(loadCatalog: () => Promise<void>) {
       m.createPanel({
         launcher,
         loadCatalog,
+        loadItems,
         setUnread(on) {
           launcher.classList.toggle('has-unread', on);
-          hint.textContent = on ? 'Есть новый ответ' : launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Спросить об опорах';
+          hint.textContent = on ? 'Есть новый ответ' : launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить';
         },
       }),
     ));
@@ -49,6 +50,6 @@ export function initAssistant(loadCatalog: () => Promise<void>) {
     }
   });
   new MutationObserver(() => {
-    if (!launcher.classList.contains('has-unread')) hint.textContent = launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Спросить об опорах';
+    if (!launcher.classList.contains('has-unread')) hint.textContent = launcher.classList.contains('has-thread') ? 'Вернуться к диалогу' : 'Найти изделие или спросить';
   }).observe(launcher, { attributes: true, attributeFilter: ['class'] });
 }

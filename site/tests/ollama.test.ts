@@ -59,7 +59,7 @@ describe('configuration', () => {
   });
 
   it('keeps the hosted provider available by name only', () => {
-    expect(readConfig({ ASSISTANT_PROVIDER: 'anthropic' })).toMatchObject({ provider: 'anthropic', model: 'claude-opus-5-5', configured: false });
+    expect(readConfig({ ASSISTANT_PROVIDER: 'anthropic' })).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-5-5', configured: false });
     expect(readConfig({ ASSISTANT_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'k' }).configured).toBe(true);
     expect(readConfig({ ANTHROPIC_API_KEY: 'k' }).provider).toBe('ollama');
   });
@@ -93,7 +93,7 @@ describe('native tool calling', () => {
     expect(answer).toBe('Нашёл опоры 110 кВ.');
     // request shape
     expect(requests[0].body).toMatchObject({ model: 'qwen3:8b', stream: true, options: { num_ctx: 8192 } });
-    expect(requests[0].body.tools).toHaveLength(8);
+    expect(requests[0].body.tools).toHaveLength(9);
     expect(requests[0].body.messages[0].role).toBe('system');
     // the tool result went back to the model with real catalogue data
     const back = requests[1].body.messages.slice(-2);
@@ -103,7 +103,7 @@ describe('native tool calling', () => {
   });
 
   it('accepts a tool call written as text and never shows that JSON to the visitor', async () => {
-    const { fetch } = fakeOllama([text('{"name": "get_tower_', 'details", "arguments": {"mark": "П110-2"}}'), text('Вот характеристики.')]);
+    const { fetch } = fakeOllama([text('{"name": "get_product_', 'details", "arguments": {"mark": "П110-2"}}'), text('Вот характеристики.')]);
     const { events, text: answer } = await chat(ENV, fetch);
     expect(kinds(events)).toEqual(['details', 'done']);
     expect(answer).toBe('Вот характеристики.');
@@ -157,7 +157,7 @@ describe('routed JSON protocol (models without reliable tool calling)', () => {
     expect(kinds(events)).toEqual(['products', 'done']);
     expect(answer).toBe('В каталоге есть опоры 220 кВ.');
     // step 1: short routing prompt, schema-constrained, no native tools
-    expect(requests[0].body.format.anyOf).toHaveLength(9);
+    expect(requests[0].body.format.anyOf).toHaveLength(10);
     expect(requests[0].body.tools).toBeUndefined();
     expect(requests[0].body.messages[0].content).toContain('диспетчер');
     // step 2: written from the tool result, with no second routing after a successful call
@@ -178,8 +178,8 @@ describe('routed JSON protocol (models without reliable tool calling)', () => {
   });
 
   it('lets a failed call be corrected once, then must answer', async () => {
-    const wrong = text('{"tool":"get_tower_details","arguments":{"mark":"П999-9"}}');
-    const { fetch, requests } = fakeOllama([wrong, text('{"tool":"get_tower_details","arguments":{"mark":"П999-8"}}'), text('Такой марки в каталоге нет.')]);
+    const wrong = text('{"tool":"get_product_details","arguments":{"mark":"П999-9"}}');
+    const { fetch, requests } = fakeOllama([wrong, text('{"tool":"get_product_details","arguments":{"mark":"П999-8"}}'), text('Такой марки в каталоге нет.')]);
     const { events, text: answer } = await chat(env, fetch, 'характеристики П999-9');
     expect(kinds(events)).toEqual(['done']);
     expect(answer).toBe('Такой марки в каталоге нет.');

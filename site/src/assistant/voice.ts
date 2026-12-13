@@ -1,4 +1,16 @@
+import { browserLang, detectLang, SPEECH_TAG, type Lang } from './lang';
 import { toPlain } from './markdown';
+import { holdMs } from './turn';
+
+/**
+ * The language the visitor speaks: the browser listens for it and, until an answer shows
+ * otherwise, the browser voice reads in it. It follows what the visitor last wrote or said.
+ */
+let visitorLang: Lang = browserLang();
+export const setVisitorLang = (lang: Lang | null) => {
+  if (lang) visitorLang = lang;
+};
+export const getVisitorLang = () => visitorLang;
 
 /**
  * Voice services. Recognition is the browser's own (Web Speech API); the visitor's audio never
@@ -76,6 +88,8 @@ const mapError = (code: string): ListenError | null =>
 const SILENCE_MS = 12_000;
 
 export interface ListenHandlers {
+  /** the language the words were recognised in, when the recogniser reports it */
+  onLang?(lang: Lang): void;
   /** audio capture really started */
   onStart(analyser: AnalyserNode | null): void;
   onInterim(text: string): void;
@@ -108,6 +122,23 @@ export function listen(h: ListenHandlers): Listener {
   let stopped = false;
   let ended = false;
   let silence = 0;
+  // the visitor has finished: set when the pause after the last words is long enough for them
+  let finishing = false;
+  let endpoint = 0;
+  /** the turn ends after a pause whose length depends on how the words so far end (turn.ts) */
+  const armEndpoint = (soFar: string) => {
+    clearTimeout(endpoint);
+    endpoint = window.setTimeout(() => {
+      finishing = true;
+      try {
+        rec?.stop();
+      } catch {
+        /* already stopped */
+      }
+      // a service that does not report its end must not keep the turn open
+      window.setTimeout(() => end(finalText.trim() ? { text: finalText.trim() } : { error: 'no-speech' }), 1500);
+    }, holdMs(soFar) + 250); // results arrive a little after the words are said
+  };
   // a recognition service that never answers must not leave the microphone open
   const armSilence = () => {
     clearTimeout(silence);
@@ -124,6 +155,7 @@ export function listen(h: ListenHandlers): Listener {
 
   const release = () => {
     clearTimeout(silence);
+    clearTimeout(endpoint);
     stream?.getTracks().forEach(t => t.stop());
     stream = null;
     void audio?.close().catch(() => {});
@@ -173,8 +205,10 @@ export function listen(h: ListenHandlers): Listener {
     const startRec = () => {
       const r = new Ctor();
       rec = r;
-      r.lang = 'ru-RU';
-      r.continuous = false;
+      r.lang = SPEECH_TAG[visitorLang];
+      // desktop browsers listen continuously; mobile ones repeat results in that mode, so there
+      // each phrase is a session of its own and the next starts at once (see onend)
+      r.continuous = !/android|iphone|ipad|mobile/i.test(navigator.userAgent);
       r.interimResults = true;
       r.maxAlternatives = 1;
       r.onaudiostart = () => {
@@ -192,10 +226,14 @@ export function listen(h: ListenHandlers): Listener {
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const x = e.results[i];
-          if (x.isFinal) finalText += x[0].transcript;
-          else interim += x[0].transcript;
+          if (x.isFinal) {
+            const piece = x[0].transcript.trim();
+            if (piece) finalText = `${finalText.trim()} ${piece}`.trim();
+          } else interim += x[0].transcript;
         }
-        h.onInterim((finalText + interim).trim());
+        const soFar = `${finalText} ${interim}`.replace(/\s+/g, ' ').trim();
+        h.onInterim(soFar);
+        armEndpoint(soFar);
       };
       r.onerror = e => {
         error = mapError(e.error) ?? error;
@@ -204,7 +242,16 @@ export function listen(h: ListenHandlers): Listener {
         if (rec !== r) return;
         if (cancelled) return end({ text: '' });
         const text = finalText.trim();
-        if (text) return end({ text });
+        if (text && (stopped || finishing)) return end({ text });
+        // the service closed the session by itself while the visitor may still be speaking:
+        // listen on; the endpoint timer ends the turn once the pause is long enough
+        if (text) {
+          try {
+            return startRec();
+          } catch {
+            return end({ text });
+          }
+        }
         const quiet = error === null || error === 'no-speech';
         if (quiet && !stopped && Date.now() - opened < SILENCE_MS - 1500) {
           error = null;
@@ -250,19 +297,27 @@ export function listen(h: ListenHandlers): Listener {
   };
 }
 
-/** Resolves with a Russian voice, or null when the browser has none. */
-function russianVoice(): Promise<SpeechSynthesisVoice | null> {
-  const pick = () => {
-    const voices = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('ru'));
+/** A voice for `lang`; without one, a Russian voice, else any; null when the browser has none. */
+function pickVoice(lang: Lang): SpeechSynthesisVoice | null {
+  {
+    const all = speechSynthesis.getVoices();
+    let voices = all.filter(v => v.lang.toLowerCase().startsWith(lang));
+    // no voice for the language: a Russian one reads Kazakh well enough, and any voice beats silence
+    if (!voices.length) voices = all.filter(v => v.lang.toLowerCase().startsWith('ru'));
+    if (!voices.length) voices = all;
     // the assistant speaks with a male voice when the system has one (browsers do not report
-    // gender, so this goes by the names the common platforms give their Russian male voices)
-    const isMale = (v: SpeechSynthesisVoice) => /pavel|павел|dmitr|дмитр|yuri|юри|maxim|максим|aleks|алекс|ivan|иван|artem|артём|male|муж/i.test(v.name) && !/female|жен/i.test(v.name);
+    // gender, so this goes by the names the common platforms give their male voices)
+    const isMale = (v: SpeechSynthesisVoice) =>
+      /pavel|павел|dmitr|дмитр|yuri|юри|maxim|максим|aleks|алекс|ivan|иван|artem|артём|daulet|даулет|guy|davis|andrew|christopher|eric|roger|steffan|brian|male|муж/i.test(v.name) && !/female|жен/i.test(v.name);
     // neural voices sound far more natural than the old system ones: Edge "… Online (Natural)",
-    // then Chrome's "Google русский", then the system voices
+    // then Chrome's Google voices, then the system voices
     const natural = voices.filter(v => /natural|online|neural/i.test(v.name));
     const google = voices.filter(v => /google/i.test(v.name));
     return natural.find(isMale) ?? natural[0] ?? google[0] ?? voices.find(isMale) ?? voices.find(v => v.localService) ?? voices[0] ?? null;
-  };
+  }
+}
+function voiceFor(lang: Lang): Promise<SpeechSynthesisVoice | null> {
+  const pick = () => pickVoice(lang);
   const now = pick();
   if (now || speechSynthesis.getVoices().length) return Promise.resolve(now);
   // some browsers fill the list asynchronously
@@ -288,7 +343,7 @@ export interface SpeakHandlers {
 
 let speaking: { stop(): void } | null = null;
 
-/** Speaks `text` in Russian. Long text is queued sentence by sentence (engines cut off long utterances). */
+/** Speaks `text` in its own language. Long text is queued sentence by sentence (engines cut off long utterances). */
 export function speak(text: string, h: SpeakHandlers): { stop(): void } {
   speaking?.stop();
   let over = false;
@@ -310,7 +365,7 @@ export function speak(text: string, h: SpeakHandlers): { stop(): void } {
   };
   speaking = handle;
 
-  void russianVoice().then(voice => {
+  void voiceFor(detectLang(text) ?? visitorLang).then(voice => {
     if (over) return;
     if (!voice) return finish('no-voice');
     const parts = toPlain(text).match(/[^.!?…\n]+[.!?…]*\s*/g)?.map(s => s.trim()).filter(Boolean) ?? [];
@@ -413,9 +468,31 @@ function browserStream(h: SpeakHandlers): SpeechStream {
     };
     speechSynthesis.speak(u);
   };
+  let resolving = false;
+  /** the voice is chosen by the language of the first sentence of the answer */
+  const resolve = (first: string) => {
+    if (resolving) return;
+    resolving = true;
+    const lang = detectLang(first) ?? visitorLang;
+    // the voices are usually listed already: the first sentence is queued at once
+    const ready = speechSynthesis.getVoices().length ? pickVoice(lang) : null;
+    if (ready) {
+      voice = ready;
+      return;
+    }
+    void voiceFor(lang).then(v => {
+      if (over) return;
+      if (!v) return finish('no-voice');
+      voice = v;
+      speechSynthesis.cancel();
+      waiting.splice(0).forEach(utter);
+      check();
+    });
+  };
   const enqueue = (raw: string) => {
     const part = toPlain(raw).trim();
     if (!part) return;
+    resolve(part);
     if (voice === undefined) waiting.push(part);
     else if (voice) utter(part);
   };
@@ -463,14 +540,6 @@ function browserStream(h: SpeakHandlers): SpeechStream {
   };
   speaking = stream;
 
-  void russianVoice().then(v => {
-    if (over) return;
-    if (!v) return finish('no-voice');
-    voice = v;
-    speechSynthesis.cancel();
-    waiting.splice(0).forEach(utter);
-    check();
-  });
   // some engines never fire `end`: once everything is said and the queue is empty, it is over
   watchdog = window.setInterval(() => {
     if (!ended || speechSynthesis.speaking || speechSynthesis.pending) return;

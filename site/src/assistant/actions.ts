@@ -11,6 +11,8 @@ import { SECTIONS, VOLTAGES, type InquiryDraft, type UiAction } from './protocol
 export interface ActionContext {
   /** loads the catalogue chunk (lineup, sheet, comparison) if it is not on the page yet */
   loadCatalog(): Promise<void>;
+  /** loads the «Изделия» section chunk */
+  loadItems(): Promise<void>;
   /** gets the panel out of the way so the visitor sees the page */
   minimize(): void;
   /** true on layouts where the panel covers the page */
@@ -31,6 +33,8 @@ export function describe(action: UiAction): string {
   switch (action.kind) {
     case 'open_tower':
       return `Чертёжный лист ${action.mark}`;
+    case 'open_item':
+      return `Лист изделия ${action.mark}`;
     case 'section':
       return `Переход: ${SECTION_LABEL[action.section]}`;
     case 'filter':
@@ -63,6 +67,16 @@ export async function perform(action: UiAction, ctx: ActionContext): Promise<Act
         await nextFrame();
         const sheet = $('[data-sheet]');
         return { ok: !!sheet && !sheet.hidden && $('[data-sheet-mark]')?.textContent === action.mark, label };
+      }
+      case 'open_item': {
+        await ctx.loadItems();
+        const { openItem, itemBySlug } = await import('../catalog/items');
+        if (!itemBySlug.has(action.slug)) return { ok: false, label };
+        ctx.minimize();
+        openItem(action.slug, null);
+        await nextFrame();
+        const sheet = $('[data-isheet]');
+        return { ok: !!sheet && !sheet.hidden, label };
       }
       case 'filter': {
         if (action.kv !== null && !VOLTAGES.includes(action.kv as (typeof VOLTAGES)[number])) return { ok: false, label };
@@ -109,18 +123,22 @@ export async function perform(action: UiAction, ctx: ActionContext): Promise<Act
   }
 }
 
+const qty = (q: number | null, unit?: string | null) => (q == null ? 'количество: ' : `${q.toLocaleString('ru-RU')} ${unit ?? 'шт'}.`);
 export const draftText = (draft: InquiryDraft) =>
-  [...draft.items.map(i => `Опора ${i.mark} — ${i.quantity == null ? 'количество: ' : `${i.quantity} шт.`}`), draft.note ?? ''].filter(Boolean).join('\n');
+  [...draft.items.map(i => `${i.name ?? `Опора ${i.mark}`} — ${qty(i.quantity, i.unit)}`), draft.note ?? ''].filter(Boolean).join('\n');
 
 /**
  * Puts a confirmed draft into the site's request form. This only fills the message field:
  * the visitor still enters their contacts and presses «Отправить запрос» themselves.
  */
-export function applyDraft(draft: InquiryDraft, ctx: ActionContext): boolean {
+export const applyDraft = (draft: InquiryDraft, ctx: ActionContext): boolean => fillForm(draftText(draft), ctx);
+
+/** Adds `text` to the message field of the site's request form and takes the visitor there. */
+export function fillForm(text: string, ctx: ActionContext): boolean {
   const field = $<HTMLTextAreaElement>('[data-form-message]');
   const form = $<HTMLFormElement>('[data-form]');
   if (!field || !form) return false;
-  const text = draftText(draft);
+  form.dataset.source = 'assistant';
   if (!field.value.includes(text)) field.value = field.value.trim() ? `${field.value.trim()}\n${text}` : text;
   ctx.minimize();
   scrollToEl('#request');

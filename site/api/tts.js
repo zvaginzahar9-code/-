@@ -1,4 +1,21 @@
 // GENERATED from server/ by scripts/build_api.mjs — edit the sources, then run `npm run build:api`.
+//#region src/assistant/lang.ts
+/** letters that occur in Kazakh but not in Russian */
+const KAZAKH_LETTERS = /[әғқңөұүһі]/i;
+/** frequent Kazakh words written without the special letters (phones often lack them) */
+const KAZAKH_WORDS = /(?<![\p{L}])(керек|бар|жок|жоқ|сатып|алу|алгым|алғым|канша|қанша|кандай|қандай|бага|баға|рахмет|салем|сәлем|сиз|сіз|маган|маған|мен|бизге|бізге|туралы|кайда|қайда|дана|жане|және|деген|ушин|үшін)(?![\p{L}])/giu;
+function detectLang(text) {
+	const t = text.normalize("NFC");
+	const cyr = (t.match(/\p{Script=Cyrillic}/gu) ?? []).length;
+	const lat = (t.match(/[A-Za-z]/g) ?? []).length;
+	if (!cyr && !lat) return null;
+	if (cyr >= lat) {
+		if (KAZAKH_LETTERS.test(t)) return "kk";
+		return (t.match(KAZAKH_WORDS) ?? []).length >= 2 ? "kk" : "ru";
+	}
+	return (t.match(/[A-Za-z]{3,}/g) ?? []).length ? "en" : cyr ? "ru" : null;
+}
+//#endregion
 //#region server/http.ts
 const EFFORTS = [
 	"low",
@@ -11,7 +28,7 @@ function readConfig(env) {
 	const geminiKey = env.GEMINI_API_KEY?.trim() || null;
 	const hosted = Boolean(env.VERCEL);
 	const named = env.ASSISTANT_PROVIDER?.trim().toLowerCase();
-	const provider = named === "anthropic" || named === "gemini" || named === "ollama" ? named : hosted && geminiKey && !env.OLLAMA_BASE_URL?.trim() ? "gemini" : "ollama";
+	const provider = named === "anthropic" || named === "gemini" || named === "ollama" || named === "openai" ? named : hosted && geminiKey && !env.OLLAMA_BASE_URL?.trim() ? "gemini" : "ollama";
 	const levels = [
 		"minimal",
 		"low",
@@ -21,15 +38,25 @@ function readConfig(env) {
 	const level = env.GEMINI_THINKING_LEVEL?.trim().toLowerCase();
 	const baseUrl = env.OLLAMA_BASE_URL?.trim() || (hosted ? null : "http://127.0.0.1:11434");
 	const numCtx = Number(env.OLLAMA_NUM_CTX);
-	const model = env.ASSISTANT_MODEL?.trim() || (provider === "ollama" ? "qwen3:8b" : provider === "gemini" ? "gemini-3.5-flash-lite" : "claude-opus-5-5");
+	const openaiKey = env.OPENAI_API_KEY?.trim() || null;
+	const model = env.ASSISTANT_MODEL?.trim() || {
+		ollama: "qwen3:8b",
+		gemini: "gemini-3.5-flash-lite",
+		anthropic: "claude-sonnet-5-5",
+		openai: "gpt-6.1-terra"
+	}[provider];
 	const mode = env.ASSISTANT_TOOL_MODE?.trim().toLowerCase();
 	const toolMode = mode === "native" || mode === "json" ? mode : model.toLowerCase().startsWith("qwen3") ? "native" : "json";
 	return {
 		provider,
 		model,
-		configured: provider === "ollama" ? baseUrl !== null : provider === "gemini" ? geminiKey !== null : apiKey !== null,
+		configured: provider === "ollama" ? baseUrl !== null : provider === "gemini" ? geminiKey !== null : provider === "openai" ? openaiKey !== null : apiKey !== null,
 		apiKey,
 		effort: EFFORTS.includes(effort) ? effort : "low",
+		openai: {
+			apiKey: openaiKey,
+			baseUrl: env.OPENAI_BASE_URL?.trim() || "https://api.openai.com"
+		},
 		gemini: {
 			apiKey: geminiKey,
 			baseUrl: env.GEMINI_BASE_URL?.trim() || "https://generativelanguage.googleapis.com",
@@ -220,7 +247,7 @@ async function handleTts(request, deps = {}) {
 	if (!text || text.length > MAX_CHARS) return errorResponse("bad_request");
 	if (!apiKey) return errorResponse("not_configured");
 	const { models, voice, style } = ttsSettings(env);
-	const spoken = speakable(text);
+	const spoken = detectLang(text) === "en" ? text.replace(/[«»"“”]/g, "") : speakable(text);
 	const doFetch = deps.fetch ?? fetch;
 	const upstream = new AbortController();
 	request.signal?.addEventListener("abort", () => upstream.abort(), { once: true });

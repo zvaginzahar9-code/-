@@ -1,18 +1,25 @@
 import './assistant.css';
 import { gsap, lockScroll } from '../core/smooth';
 import { $, $$, finePointer, isNarrow, reducedMotion } from '../core/env';
-import { applyDraft, describe, perform, type ActionContext } from './actions';
+import { applyDraft, fillForm, describe, perform, type ActionContext } from './actions';
 import { STATUS, createMachine, isBusy } from './machine';
 import { renderInto, toPlain } from './markdown';
-import { LIMITS, type ChatTurn, type InquiryDraft, type ServerEvent, type UiAction } from './protocol';
+import { LIMITS, type ChatTurn, type InquiryDraft, type ServerEvent, type SpecLine, type UiAction } from './protocol';
 import { sendTurn } from './stream';
-import { ICON, comparison, inquiryCard, productCard, productList } from './views';
-import { LISTEN_MESSAGES, listen, primeAudio, speakStream, stopSpeaking, voiceSupport, type Listener, type SpeechStream } from './voice';
+import { ICON, comparison, goodCard, goodList, inquiryCard, letterCard, productCard, productList, specTable } from './views';
+import { docx } from './docx';
+import { ACCEPT, looksLikeList, readFile } from './files';
+import { hear, sttAvailable } from './hear';
+import { buildLetter, filledLetter, formText } from './letter';
+import { detectLang } from './lang';
+import { LISTEN_MESSAGES, listen, primeAudio, setVisitorLang, speakStream, stopSpeaking, voiceSupport, type Listener, type SpeechStream } from './voice';
 import { createWire } from './wire';
 
 export interface PanelDeps {
   launcher: HTMLButtonElement;
   loadCatalog(): Promise<void>;
+  /** loads the «Изделия» section chunk */
+  loadItems(): Promise<void>;
   /** an answer arrived while the panel was minimized */
   setUnread(on: boolean): void;
 }
@@ -26,9 +33,11 @@ interface Message {
   /** what the interface really showed or did during this answer; sent back as context */
   notes: Note[];
   el: HTMLElement;
+  /** a user message that was dictated: recognition may have misheard marks and numbers */
+  spoken?: boolean;
 }
 
-const SUGGESTIONS = ['Опоры на 110 кВ высотой до 30 м', 'Сравнить П110-2 и У110-2', 'Как защищают металл от коррозии?', 'Запросить расчёт поставки'];
+const SUGGESTIONS = ['Опоры на 110 кВ высотой до 30 м', 'Нужна траверса ТМ-56, 40 штук', 'Сравнить П110-2 и У110-2', 'Как защищают металл от коррозии?', 'Запросить расчёт поставки'];
 
 const TEMPLATE = `
 <header class="asst__head">
@@ -45,8 +54,8 @@ const TEMPLATE = `
 </div>
 <div class="asst__log" data-log data-lenis-prevent tabindex="0" role="log" aria-live="off" aria-label="Диалог с ассистентом">
   <div class="welcome" data-welcome>
-    <p class="welcome__t">Спросите об опорах или&nbsp;о&nbsp;заводе</p>
-    <p class="welcome__lead">Найду опору в каталоге, сравню характеристики, открою чертёж и подготовлю черновик заявки на расчёт.</p>
+    <p class="welcome__t">Назовите изделие или спросите о&nbsp;заводе</p>
+    <p class="welcome__lead">Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.</p>
     <ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${s}${ICON.arrow}</button></li>`).join('')}</ul>
   </div>
 </div>
@@ -60,7 +69,9 @@ const TEMPLATE = `
 <p class="sr" data-announce role="status" aria-live="polite"></p>
 <form class="asst__form" data-form-chat novalidate>
   <label class="sr" for="asst-input">Сообщение ассистенту</label>
-  <textarea id="asst-input" rows="1" maxlength="${LIMITS.maxUserChars}" placeholder="Спросите об опорах" data-input enterkeyhint="send"></textarea>
+  <button class="asst__btn" type="button" data-attach aria-label="Приложить файл со списком" title="Приложить список: Excel, Word, PDF, фото">${ICON.clip}</button>
+  <input type="file" data-file accept="${ACCEPT}" hidden>
+  <textarea id="asst-input" rows="1" maxlength="${LIMITS.maxUserChars}" placeholder="Марка, вопрос или список" data-input enterkeyhint="send"></textarea>
   <button class="asst__btn" type="button" data-mic aria-label="Голосовой режим" title="Голосовой режим">${ICON.mic}</button>
   <button class="asst__btn asst__btn--send" type="submit" data-send aria-label="Отправить" disabled>${ICON.send}</button>
 </form>
@@ -102,6 +113,15 @@ export function createPanel(deps: PanelDeps) {
   const form = $<HTMLFormElement>('[data-form-chat]', panel)!;
   const wire = createWire($<HTMLCanvasElement>('[data-wire]', panel)!);
   const support = voiceSupport();
+  /** a list is being read and matched */
+  let reading = false;
+  /** the site's own recognition (/api/stt): any browser with a microphone, any language */
+  let serverEars = false;
+  void sttAvailable().then(on => {
+    serverEars = on && !!navigator.mediaDevices?.getUserMedia;
+    if (serverEars) support.listen = true;
+    syncControls();
+  });
   // asking for the voice list starts loading it, so the first spoken answer does not wait for it
   if (support.speak) speechSynthesis.getVoices();
 
@@ -132,6 +152,8 @@ export function createPanel(deps: PanelDeps) {
 
   function syncControls() {
     const state = machine.state;
+    const attachBtn = $<HTMLButtonElement>('[data-attach]', panel);
+    if (attachBtn) attachBtn.disabled = reading || isBusy(state); // lists are matched without the language model
     const busy = isBusy(state);
     statusEl.textContent = configured === false ? 'не подключён' : statusOverride || STATUS[state];
     const off = configured === false;
@@ -154,7 +176,7 @@ export function createPanel(deps: PanelDeps) {
     voiceSound.classList.toggle('is-on', speaking || speakReplies);
     $('[data-voice-sound-label]', voiceSound)!.textContent = !support.speak ? 'Нет озвучки' : speaking ? 'Стоп' : speakReplies ? 'Озвучка' : 'Без звука';
     $$('[data-speak] span', panel).forEach(n => (n.textContent = speaking ? 'Остановить' : 'Озвучить'));
-    $$<HTMLButtonElement>('[data-suggest], [data-pc-inquiry], [data-pc-compare], [data-pick-go], [data-retry]', panel).forEach(b => (b.disabled = off || busy));
+    $$<HTMLButtonElement>('[data-suggest], [data-pc-inquiry], [data-gc-inquiry], [data-pc-compare], [data-pick-go], [data-retry]', panel).forEach(b => (b.disabled = off || busy));
   }
 
   // ── log ──────────────────────────────────────────────────
@@ -179,14 +201,14 @@ export function createPanel(deps: PanelDeps) {
     toBottom(true);
   });
 
-  function addUser(text: string) {
+  function addUser(text: string, spoken = false) {
     $('[data-welcome]', panel)?.remove();
     const el = document.createElement('div');
     el.className = 'msg msg--u';
     el.innerHTML = '<p><span class="sr">Вы: </span><span></span></p>';
     el.querySelector('p > span:last-child')!.textContent = text;
     log.appendChild(el);
-    messages.push({ role: 'user', text, notes: [], el });
+    messages.push({ role: 'user', text, notes: [], el, spoken });
     stick = true;
     toBottom();
   }
@@ -294,7 +316,7 @@ export function createPanel(deps: PanelDeps) {
     const turns: ChatTurn[] = [];
     for (const m of messages) {
       const content = (m.role === 'user' ? m.text : [m.text.trim(), ...m.notes.map(n => `[${n.text}]`)].filter(Boolean).join('\n')).slice(0, m.role === 'user' ? LIMITS.maxUserChars : LIMITS.maxAssistantChars);
-      if (content) turns.push({ role: m.role, content });
+      if (content) turns.push(m.role === 'user' && m.spoken ? { role: m.role, content, spoken: true } : { role: m.role, content });
     }
     let recent = turns.slice(-16);
     while (recent.length && recent[0].role !== 'user') recent = recent.slice(1);
@@ -306,7 +328,7 @@ export function createPanel(deps: PanelDeps) {
   }
 
   // ── a turn ───────────────────────────────────────────────
-  const ctx: ActionContext = { loadCatalog: deps.loadCatalog, minimize: () => close(), covers: isNarrow };
+  const ctx: ActionContext = { loadCatalog: deps.loadCatalog, loadItems: deps.loadItems, minimize: () => close(), covers: isNarrow };
 
   async function runAction(action: UiAction, view: ReturnType<typeof addAssistant>) {
     const { box, note } = view.block(`<p class="act is-pending"><i></i><span></span></p>`, `Действие «${describe(action)}» — выполняется`);
@@ -343,6 +365,15 @@ export function createPanel(deps: PanelDeps) {
       case 'products':
         view.block(productList(event.items, event.total, s => selected.has(s)), event.items.length ? `Показаны карточки: ${event.items.map(i => i.mark).join(', ')}${event.total > event.items.length ? ` (из ${event.total} найденных)` : ''}` : 'Поиск по каталогу ничего не нашёл');
         break;
+      case 'goods':
+        view.block(
+          goodList(event.items, event.total, event.ambiguous),
+          event.items.length ? `Показаны карточки изделий: ${event.items.map(i => `${i.mark} (${i.group})`).join(', ')}${event.ambiguous ? ' — вариантов несколько, пользователь ещё не выбрал' : ''}` : 'Поиск изделия ничего не нашёл',
+        );
+        break;
+      case 'good':
+        view.block(goodCard(event.item), `Показана карточка изделия с характеристиками: ${event.item.mark}`);
+        break;
       case 'details':
         view.block(productCard(event.item, selected.has(event.item.slug)), `Показана карточка с характеристиками: ${event.item.mark}`);
         break;
@@ -360,7 +391,7 @@ export function createPanel(deps: PanelDeps) {
       }
       case 'done':
         if (event.stop === 'max_tokens') view.block('<p class="msg__meta">Ответ обрезан по длине. Задайте вопрос уже — отвечу точнее.</p>', 'Ответ был обрезан по длине');
-        else if (event.stop === 'refusal') view.block('<p class="msg__meta">С этим запросом помочь не могу. Спросите об опорах, каталоге или компании.</p>', 'Ассистент отказался отвечать на этот запрос');
+        else if (event.stop === 'refusal') view.block('<p class="msg__meta">С этим запросом помочь не могу. Спросите об изделиях, каталоге или компании.</p>', 'Ассистент отказался отвечать на этот запрос');
         else if (event.stop === 'limit') view.block('<p class="msg__meta">Остановился: запрос потребовал слишком много шагов. Уточните вопрос.</p>', 'Ответ остановлен по лимиту шагов');
         break;
       case 'error':
@@ -368,16 +399,22 @@ export function createPanel(deps: PanelDeps) {
     }
   }
 
-  async function submit(raw: string) {
+  async function submit(raw: string, spoken = false) {
     const text = raw.trim().slice(0, LIMITS.maxUserChars);
     if (!text || isBusy(machine.state) || configured === false) return;
+    setVisitorLang(detectLang(text));
     stopSpeaking();
     primeAudio();
     listener?.cancel();
     setNotice();
     // a retry offer belongs to the turn that failed: once a new one starts it is withdrawn
     $$('[data-retry]', panel).forEach(b => b.remove());
-    addUser(text);
+    // a pasted list goes through the same check as a file
+    if (!spoken && looksLikeList(text)) {
+      addUser(text);
+      return void checkList({ rows: text.split(/\r?\n/).filter(l => l.trim()).map(l => [l]) }, 'вставленный список');
+    }
+    addUser(text, spoken);
     const view = addAssistant();
     abort = new AbortController();
     const mine = abort;
@@ -430,6 +467,203 @@ export function createPanel(deps: PanelDeps) {
     view.message.notes.push({ text: 'Ответ не был получен полностью из-за ошибки' });
     follow();
     syncControls();
+  }
+
+  /* ───────────── a buyer's list: file or pasted text → catalogue → letter ───────────── */
+
+  type SpecBox = HTMLElement & { lines?: SpecLine[]; note?: Note | null };
+
+  const specNote = (lines: SpecLine[], name: string) => {
+    const found = lines.filter(l => l.status === 'found');
+    const choose = lines.filter(l => l.status === 'choose').length;
+    const missing = lines.filter(l => l.status === 'missing').length;
+    return `Показана таблица по списку «${name}»: ${lines.length} поз.; найдены в каталоге: ${found.map(l => `${l.mark} — ${l.quantity ?? '?'} ${l.unit ?? 'шт'}`).join(', ') || 'нет'}; марку нужно выбрать: ${choose}; нет в каталоге: ${missing}. Пользователь может исправить таблицу и составить письмо кнопкой.`;
+  };
+
+  /** Matches a list against the catalogue and shows the table to check and correct. */
+  async function checkList(input: { rows: string[][] } | { file: { mime: string; data: string } }, name: string) {
+    const view = addAssistant();
+    view.wait('file' in input ? 'Читаю документ и ищу позиции в каталоге' : 'Ищу позиции в каталоге');
+    reading = true;
+    syncControls();
+    try {
+      const res = await fetch('/api/spec', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      const data = (await res.json().catch(() => ({}))) as { lines?: SpecLine[]; error?: string; message?: string };
+      if (!res.ok || !Array.isArray(data.lines)) {
+        const message =
+          data.error === 'not_configured'
+            ? 'Прочитать PDF или фото сейчас некому: для этого нужна облачная модель. Сохраните список в Excel или Word, или вставьте его текстом.'
+            : (data.message ?? 'Не удалось обработать список. Попробуйте ещё раз.');
+        view.block(`<p class="msg__meta">${message}</p>`, 'Список не удалось обработать');
+        return;
+      }
+      if (!data.lines.length) {
+        view.block('<p class="msg__meta">В файле не нашлось позиций изделий. Если это скан — попробуйте фото получше или список в Excel/Word.</p>', 'В присланном списке не нашлось позиций');
+        return;
+      }
+      const { box, note } = view.block(specTable(data.lines, name), specNote(data.lines, name));
+      Object.assign(box as SpecBox, { lines: data.lines, note });
+      announce(`Список обработан: ${$('[data-spec-sum]', box)?.textContent ?? ''}`);
+    } catch {
+      view.block('<p class="msg__meta">Сеть недоступна — список не отправлен. Повторите, когда связь восстановится.</p>', 'Список не удалось отправить');
+    } finally {
+      reading = false;
+      view.end();
+      syncControls();
+    }
+  }
+
+  async function attach(file: File) {
+    if (reading || isBusy(machine.state)) return;
+    setNotice();
+    addUser(`Файл: ${file.name}`);
+    const got = await readFile(file);
+    if ('error' in got) {
+      const view = addAssistant();
+      view.block(`<p class="msg__meta">${got.error}</p>`, `Файл «${file.name}» не прочитан`);
+      view.end();
+      return;
+    }
+    await checkList(got, file.name);
+  }
+
+  const fileInput = $<HTMLInputElement>('[data-file]', panel)!;
+  $('[data-attach]', panel)!.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) void attach(file);
+  });
+  // a file dropped onto the panel
+  panel.addEventListener('dragover', e => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      panel.classList.add('is-drop');
+    }
+  });
+  panel.addEventListener('dragleave', e => {
+    if (!panel.contains(e.relatedTarget as Node)) panel.classList.remove('is-drop');
+  });
+  panel.addEventListener('drop', e => {
+    panel.classList.remove('is-drop');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    e.preventDefault();
+    void attach(file);
+  });
+
+  /** the visitor corrected a row: a mark chosen, a quantity or unit changed */
+  log.addEventListener('change', e => {
+    const el = e.target as HTMLElement;
+    const box = el.closest<SpecBox>('.msg__block');
+    const row = el.closest<HTMLElement>('tr[data-i]');
+    if (!box?.lines || !row) return;
+    const line = box.lines[Number(row.dataset.i)];
+    if (el.matches('[data-spec-q]')) {
+      const v = (el as HTMLInputElement).valueAsNumber;
+      line.quantity = Number.isFinite(v) && v > 0 ? v : null;
+    } else if (el.matches('[data-spec-u]')) line.unit = (el as HTMLSelectElement).value;
+    else if (el.matches('[data-spec-pick]')) {
+      const sel = el as HTMLSelectElement;
+      const opt = sel.selectedOptions[0];
+      if (sel.value && sel.value !== '-') Object.assign(line, { status: 'found', slug: sel.value, mark: opt.dataset.mark ?? null, name: opt.dataset.name ?? null });
+      else Object.assign(line, { status: sel.value === '-' ? 'missing' : 'choose', slug: null, mark: null, name: null });
+      row.className = `is-${line.status === 'found' ? 'found is-picked' : line.status}`;
+    }
+    const found = box.lines.filter(l => l.status === 'found').length;
+    const choose = box.lines.filter(l => l.status === 'choose').length;
+    const missing = box.lines.filter(l => l.status === 'missing').length;
+    $('[data-spec-sum]', box)!.textContent = [`найдено ${found} из ${box.lines.length}`, choose ? `уточнить марку: ${choose}` : '', missing ? `нет в каталоге: ${missing}` : ''].filter(Boolean).join(' · ');
+    if (box.note) box.note.text = specNote(box.lines, $('.spec__t', box)?.textContent?.replace(/^Список из файла «|»$/g, '') ?? 'файл');
+  });
+
+  /** whether the server delivers requests to the sales department (asked once) */
+  let leadCheck: Promise<boolean> | null = null;
+  const leadReady = () =>
+    (leadCheck ??= fetch('/api/lead', { headers: { Accept: 'application/json' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then((j: { configured?: boolean } | null) => j?.configured === true)
+      .catch(() => false));
+
+  /** The letter goes to the sales department with the buyer's name and phone. */
+  log.addEventListener('submit', async e => {
+    const form = (e.target as Element).closest<HTMLFormElement>('[data-letter-send]');
+    if (!form) return;
+    e.preventDefault();
+    const letter = form.closest<HTMLElement>('[data-letter]')!;
+    const status = $('[data-letter-status]', form)!;
+    const field = (n: string) => form.elements.namedItem(n) as HTMLInputElement;
+    const name = field('name').value.trim();
+    const phone = field('phone').value.trim();
+    const bad = !name ? field('name') : phone.replace(/\D/g, '').length < 10 ? field('phone') : null;
+    field('name').classList.toggle('is-error', !name);
+    field('phone').classList.toggle('is-error', bad === field('phone'));
+    if (bad) {
+      status.textContent = 'Укажите имя и телефон — по ним с вами свяжутся.';
+      bad.focus();
+      return;
+    }
+    const submitBtn = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+    submitBtn.disabled = true;
+    status.textContent = 'Отправляем…';
+    try {
+      const body = { name, phone, company: field('company').value.trim(), website: field('website').value, message: filledLetter($<HTMLTextAreaElement>('[data-letter-text]', letter)!.value), source: 'assistant', page: location.href };
+      const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(String(r.status));
+      form.replaceChildren(Object.assign(document.createElement('p'), { className: 'letter__done', textContent: 'Письмо отправлено в отдел продаж. С вами свяжутся по указанному телефону.' }));
+      const msg = messages.find(m => m.el.contains(letter));
+      msg?.notes.push({ text: 'Пользователь отправил письмо с заявкой в отдел продаж через ассистента' });
+      announce('Письмо отправлено');
+    } catch {
+      status.textContent = 'Не удалось отправить. Скопируйте письмо или позвоните: +7 777 684 60 70.';
+      submitBtn.disabled = false;
+    }
+  });
+
+  async function specAction(btn: HTMLButtonElement): Promise<boolean> {
+    const box = btn.closest<SpecBox>('.msg__block');
+    if (btn.matches('[data-spec-letter]') && box?.lines) {
+      const open = box.lines.filter(l => l.status === 'choose').length;
+      const view = addAssistant();
+      const { body } = buildLetter(box.lines);
+      view.block(letterCard(body, await leadReady()), `Показан черновик письма в компанию по списку (${box.lines.length} поз.); пользователь заполняет свои данные сам`);
+      if (open) view.block(`<p class="msg__meta">В ${open} строк${open === 1 ? 'е' : 'ах'} марка не выбрана — они вошли в письмо как в файле, с просьбой уточнить.</p>`);
+      view.end();
+      announce('Черновик письма готов');
+      return true;
+    }
+    if (btn.matches('[data-spec-form]') && box?.lines) {
+      if (!fillForm(formText(box.lines), ctx)) setNotice('Форма заявки на странице не найдена.');
+      return true;
+    }
+    const letter = btn.closest<HTMLElement>('[data-letter]');
+    const text = letter ? $<HTMLTextAreaElement>('[data-letter-text]', letter)!.value : '';
+    if (btn.matches('[data-letter-copy]')) {
+      try {
+        await navigator.clipboard.writeText(text);
+        setNotice('Письмо скопировано.');
+      } catch {
+        $<HTMLTextAreaElement>('[data-letter-text]', letter!)!.select();
+        setNotice('Скопируйте выделенный текст: Ctrl+C.');
+      }
+      return true;
+    }
+    if (btn.matches('[data-letter-docx]')) {
+      const url = URL.createObjectURL(docx(text));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Запрос КП — Энергоконструкция.docx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return true;
+    }
+    if (btn.matches('[data-letter-form]')) {
+      if (!fillForm(text, ctx)) setNotice('Форма заявки на странице не найдена.');
+      return true;
+    }
+    return false;
   }
 
   function retry() {
@@ -488,7 +722,9 @@ export function createPanel(deps: PanelDeps) {
     setNotice();
     setCaption('Жду доступа к микрофону…');
     let ended = false;
-    const started = listen({
+    const ears = serverEars ? hear : listen;
+    const started = ears({
+      onLang: setVisitorLang,
       onStart(analyser) {
         machine.send('LISTEN_START');
         wire.setAnalyser(analyser);
@@ -507,7 +743,7 @@ export function createPanel(deps: PanelDeps) {
           announce(LISTEN_MESSAGES[result.error]);
         } else if (result.text && configured !== false) {
           setCaption(result.text);
-          void submit(result.text);
+          void submit(result.text, true);
         } else {
           machine.send('LISTEN_CANCEL');
           setCaption('Микрофон выключен');
@@ -616,7 +852,15 @@ export function createPanel(deps: PanelDeps) {
     if (!btn) return;
     const card = btn.closest<HTMLElement>('.pc');
     if (btn.matches('[data-suggest]')) return void submit(btn.textContent ?? '');
+    if (await specAction(btn)) return;
     if (btn.matches('[data-retry]')) return retry();
+    if (card && btn.matches('[data-gc-open]')) {
+      const action: UiAction = card.dataset.kind === 'tower' ? { kind: 'open_tower', slug: card.dataset.slug!, mark: card.dataset.mark! } : { kind: 'open_item', slug: card.dataset.slug!, mark: card.dataset.mark! };
+      const result = await perform(action, ctx);
+      if (!result.ok) setNotice(`Не удалось открыть лист ${action.mark}.`);
+      return;
+    }
+    if (card && btn.matches('[data-gc-inquiry]')) return void submit(`Добавьте в заявку на расчёт: ${card.dataset.name} (${card.dataset.mark})`);
     if (card && btn.matches('[data-pc-open]')) {
       const action: UiAction = { kind: 'open_tower', slug: card.dataset.slug!, mark: card.dataset.mark! };
       const result = await perform(action, ctx);
@@ -689,7 +933,7 @@ export function createPanel(deps: PanelDeps) {
     setNotice();
     machine.send('RESET');
     if (!$('[data-welcome]', panel)) {
-      log.insertAdjacentHTML('afterbegin', `<div class="welcome" data-welcome><p class="welcome__t">Спросите об опорах или&nbsp;о&nbsp;заводе</p><p class="welcome__lead">Найду опору в каталоге, сравню характеристики, открою чертёж и подготовлю черновик заявки на расчёт.</p><ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${s}${ICON.arrow}</button></li>`).join('')}</ul></div>`);
+      log.insertAdjacentHTML('afterbegin', `<div class="welcome" data-welcome><p class="welcome__t">Назовите изделие или спросите о&nbsp;заводе</p><p class="welcome__lead">Найду любое изделие по марке — можно продиктовать, — сравню опоры, открою чертёж и подготовлю черновик заявки на расчёт.</p><ul class="welcome__list">${SUGGESTIONS.map(s => `<li><button type="button" class="sug" data-suggest>${s}${ICON.arrow}</button></li>`).join('')}</ul></div>`);
     }
     if (configured === false) showOffline();
     syncControls();

@@ -57,7 +57,7 @@ whenNear($('[data-exp]')!, () => import('./ui/map').then(m => m.initMap()), '600
 initForm();
 initWires();
 initCursor();
-initAssistant(() => loadCatalog());
+initAssistant(() => loadCatalog(), () => loadItems());
 
 // layout settles after fonts load; recompute trigger positions once
 document.fonts?.ready.then(() => ScrollTrigger.refresh());

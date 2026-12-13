@@ -8,6 +8,15 @@
     },
     "api/tts.js": {
       "maxDuration": 30
+    },
+    "api/stt.js": {
+      "maxDuration": 30
+    },
+    "api/spec.js": {
+      "maxDuration": 60
+    },
+    "api/lead.js": {
+      "maxDuration": 20
     }
   },
   "headers": [

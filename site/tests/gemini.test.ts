@@ -97,8 +97,8 @@ describe('a turn through Gemini', () => {
     expect(r.url + JSON.stringify(r.body) + JSON.stringify(events)).not.toContain('AIza-test-key');
     expect(r.body).toMatchObject({ model: 'gemini-3.5-flash-lite', stream: true, generation_config: { thinking_level: 'minimal' } });
     expect(r.body.system_instruction).toContain('Навигатор');
-    expect(r.body.tools).toHaveLength(8);
-    expect(r.body.tools[0]).toMatchObject({ type: 'function', name: 'search_catalog' });
+    expect(r.body.tools).toHaveLength(9);
+    expect(r.body.tools[0]).toMatchObject({ type: 'function', name: 'find_products' });
     expect(r.body.input).toEqual([{ type: 'user_input', content: [{ type: 'text', text: 'Какой у вас телефон?' }] }]);
   });
 
@@ -113,7 +113,7 @@ describe('a turn through Gemini', () => {
     expect(second.input).toHaveLength(1);
     expect(second.input[0]).toMatchObject({ type: 'function_result', name: 'search_catalog', call_id: 'fc_1' });
     expect(second.input[0].result[0].text).toContain('1П110-6');
-    expect(second.tools).toHaveLength(8);
+    expect(second.tools).toHaveLength(9);
     expect(second.system_instruction).toContain('Навигатор');
   });
 
@@ -128,14 +128,14 @@ describe('a turn through Gemini', () => {
   });
 
   it('tells the model when a tool failed', async () => {
-    const { fetch, requests } = fakeGemini([call('i1', 'fc_9', 'open_tower_sheet', { mark: 'П999-9' }), answer('i2', 'Такой марки нет.')]);
+    const { fetch, requests } = fakeGemini([call('i1', 'fc_9', 'open_product_sheet', { mark: 'П999-9' }), answer('i2', 'Такой марки нет.')]);
     const { kinds } = await chat(fetch, 'Открой чертёж П999-9');
     expect(kinds).toEqual(['done']);
     expect(requests[1].body.input[0]).toMatchObject({ call_id: 'fc_9', is_error: true });
   });
 
   it('accepts arguments delivered whole and refuses ones that cannot be parsed', async () => {
-    const whole = [created('i1'), { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_tower_details', arguments: { mark: 'П110-2' } } }, { event_type: 'interaction.status_update', status: 'requires_action' }];
+    const whole = [created('i1'), { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_product_details', arguments: { mark: 'П110-2' } } }, { event_type: 'interaction.status_update', status: 'requires_action' }];
     expect((await chat(fakeGemini([whole, answer('i2', 'Вот.')]).fetch)).kinds).toEqual(['details', 'done']);
     const broken = [created('i1'), { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'search_catalog' } }, { event_type: 'step.delta', index: 0, delta: { type: 'arguments', partial_arguments: '{"voltage_kv":1' } }, { event_type: 'interaction.status_update', status: 'requires_action' }];
     const r = await chat(fakeGemini([broken, answer('i2', 'Уточните.')]).fetch);
@@ -155,7 +155,7 @@ describe('a turn through Gemini', () => {
   it('takes the streamed arguments when the call step opens with an empty object', async () => {
     const empty = [
       created('i1'),
-      { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_tower_details', arguments: {} } },
+      { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_product_details', arguments: {} } },
       { event_type: 'step.delta', index: 0, delta: { type: 'arguments', partial_arguments: '{"mark":' } },
       { event_type: 'step.delta', index: 0, delta: { type: 'arguments', partial_arguments: '"П110-2"}' } },
       { event_type: 'step.stop', index: 0 },
@@ -177,8 +177,8 @@ describe('a turn through Gemini', () => {
     expect((a.events.find(e => e.t === 'products') as Extract<ServerEvent, { t: 'products' }>).items.every(i => i.kv === 110)).toBe(true);
     const onStop = [
       created('i1'),
-      { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_tower_details', arguments: {} } },
-      { event_type: 'step.stop', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_tower_details', arguments: { mark: 'П110-2' } } },
+      { event_type: 'step.start', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_product_details', arguments: {} } },
+      { event_type: 'step.stop', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_product_details', arguments: { mark: 'П110-2' } } },
       { event_type: 'interaction.status_update', status: 'requires_action' },
     ];
     expect((await chat(fakeGemini([onStop, answer('i2', 'Вот.')]).fetch, 'Покажи характеристики П110-2')).kinds).toEqual(['details', 'done']);
@@ -230,12 +230,12 @@ describe('errors and limits of the API', () => {
 
 describe('tool schemas for Gemini', () => {
   it('turns nullable arguments into optional ones and drops what the dialect lacks', () => {
-    const search = toGeminiSchema(toolDefinitions[0].input_schema) as { properties: Record<string, { type: unknown; enum?: unknown[] }>; required: string[]; additionalProperties?: unknown };
+    const search = toGeminiSchema(toolDefinitions.find(t => t.name === 'search_catalog')!.input_schema) as { properties: Record<string, { type: unknown; enum?: unknown[] }>; required: string[]; additionalProperties?: unknown };
     expect(search.properties.voltage_kv).toMatchObject({ type: 'integer', enum: [35, 110, 220, 330, 500] });
     expect(search.properties.query.type).toBe('string');
     expect(search.required).toEqual([]);
     expect('additionalProperties' in search).toBe(false);
-    const details = toGeminiSchema(toolDefinitions[1].input_schema) as { required: string[] };
+    const details = toGeminiSchema(toolDefinitions.find(t => t.name === 'get_product_details')!.input_schema) as { required: string[] };
     expect(details.required).toEqual(['mark']);
     // no type unions, no null among allowed values, no closed-object keyword anywhere
     const walk = (node: unknown): void => {

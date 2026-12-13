@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ChatTurn, ServerEvent } from '../src/assistant/protocol.ts';
+import { detectLang } from '../src/assistant/lang.ts';
 import { checkAnswer, quotesInstructions, safeAnswer, sanitizeCall } from './guard.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 import { runTool, toolDefinitions, toolLabel } from './tools.ts';
@@ -54,11 +55,23 @@ export interface TurnReport {
   outputTokens: number;
 }
 
+/** put before a dictated message: the model then reads marks and numbers in it with care */
+/** Catalogue data comes back in Russian, which pulls small models into Russian: the last message says which language to answer in. */
+export const LANG_NOTE: Partial<Record<string, string>> = {
+  en: '[Interface: the visitor writes in English. Answer in English; keep product marks in Cyrillic as in the catalogue]',
+  kk: '[Интерфейс: келуші қазақша жазады. Қазақша жауап беріңіз; марка атауларын каталогтағыдай кириллицамен жазыңыз]',
+};
+export const SPOKEN_NOTE = '[Интерфейс: сообщение надиктовано голосом и распознано автоматически — в марках и числах возможны ошибки распознавания]';
+
 export async function runTurn(o: TurnOptions): Promise<TurnReport> {
   const now = o.now ?? Date.now;
   const started = now();
   const limits = { ...TURN_LIMITS, ...o.limits };
-  const messages: Anthropic.MessageParam[] = o.history.map(m => ({ role: m.role, content: m.content }));
+  const lastAt = o.history.map(m => m.role).lastIndexOf('user');
+  const messages: Anthropic.MessageParam[] = o.history.map((m, i) => {
+    const notes = [m.spoken ? SPOKEN_NOTE : '', i === lastAt ? (LANG_NOTE[detectLang(m.content) ?? 'ru'] ?? '') : ''].filter(Boolean);
+    return { role: m.role, content: notes.length ? `${notes.join('\n')}\n${m.content}` : m.content };
+  });
   const report: TurnReport = { rounds: 0, tools: [], stop: 'end', withdrawn: [], steps: [], inputTokens: 0, outputTokens: 0 };
   const seen = new Set<string>();
   // what the fact check needs at the end of the turn
@@ -66,7 +79,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnReport> {
   const toolResults: string[] = [];
   const actions = new Map<string, boolean>(); // page-action tool → did it succeed
   let cards = false;
-  const ACTIONS = ['open_tower_sheet', 'go_to_section', 'filter_catalog', 'open_comparison'];
+  const ACTIONS = ['open_product_sheet', 'go_to_section', 'filter_catalog', 'open_comparison'];
 
   /** Withdraws an answer that states things nothing supports, and says only what is certain. */
   const verify = () => {
@@ -75,7 +88,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnReport> {
     if (!violations.length) return;
     report.withdrawn = [...new Set(violations.map(v => v.kind))];
     o.emit({ t: 'retract' });
-    o.emit({ t: 'text', d: safeAnswer(violations, { cards, failedAction: failedActions.length > 0 }) });
+    const lastUser = [...o.history].reverse().find(m => m.role === 'user')?.content ?? '';
+    o.emit({ t: 'text', d: safeAnswer(violations, { cards, failedAction: failedActions.length > 0 }, detectLang(lastUser) ?? 'ru') });
   };
 
   const finish = (stop: 'end' | 'max_tokens' | 'refusal' | 'limit') => {

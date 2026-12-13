@@ -89,10 +89,10 @@ export function demoClient() {
       if (t.includes('заявк') || t.includes('расч')) {
         return { tool: 'prepare_inquiry', input: { items: marks.map(mark => ({ mark, quantity: Number(text.match(/(\d+)\s*шт/)?.[1]) || null })), note: marks.length ? null : text.slice(0, 200) } };
       }
-      if ((t.includes('откр') || t.includes('чертёж') || t.includes('чертеж')) && marks.length) return { tool: 'open_tower_sheet', input: { mark: marks[0] }, text: `Открываю лист ${marks[0]}. ` };
+      if ((t.includes('откр') || t.includes('чертёж') || t.includes('чертеж')) && marks.length) return { tool: 'open_product_sheet', input: { mark: marks[0] }, text: `Открываю лист ${marks[0]}. ` };
       if (t.includes('производств')) return { tool: 'go_to_section', input: { section: 'production' }, text: 'Перехожу к разделу о производстве. ' };
       if (t.includes('контакт') || t.includes('телефон')) return { text: 'Телефон: **+7 777 684 60 70**. Адрес: Караганда, район Әлихан Бөкейхан, учётный квартал 018, здание 20, офис 35.' };
-      if (marks.length === 1 && (t.includes('характеристик') || t.includes('подробн'))) return { tool: 'get_tower_details', input: { mark: marks[0] } };
+      if (marks.length === 1 && (t.includes('характеристик') || t.includes('подробн'))) return { tool: 'get_product_details', input: { mark: marks[0] } };
       const kv = Number(text.match(/\b(35|110|220|330|500)\b/)?.[1]) || null;
       if (marks.length || kv || t.includes('опор')) {
         return { tool: 'search_catalog', input: { query: marks[0] ?? null, voltage_kv: marks.length ? null : kv, height_min_m: null, height_max_m: null, mass_max_kg: null, sort: null, limit: 4 }, text: 'Смотрю каталог. ' };

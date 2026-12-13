@@ -154,6 +154,15 @@
 .pc__specs td { font-weight: 520; font-feature-settings: 'tnum' 1; overflow-wrap: anywhere; }
 .pc__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pc__foot { grid-column: 1 / -1; margin: 0; padding: 8px; border-top: 1px solid var(--line-strong); }
+.gc .pc__draw { place-items: center; padding: 6px; }
+.gc .pc__draw img { max-height: 112px; margin: 0 0 6px; mix-blend-mode: multiply; }
+.gc .pc__mark { margin-bottom: 4px; }
+.gc__name { font-size: 13.5px; line-height: 1.35; }
+.gc__noimg { font-size: 13px; color: var(--steel); writing-mode: vertical-rl; transform: rotate(180deg); padding-bottom: 10px; }
+.gc__match { color: var(--graphite); font-weight: 520; }
+.gc__match--fuzzy { background: color-mix(in srgb, var(--signal) 30%, transparent); padding: 0 4px; }
+.gc__ill { font-size: 11.5px; color: var(--steel); margin-top: 6px; }
+.gc__note { font-size: 12.5px; color: var(--steel); margin-top: 8px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .plist-more { font-size: 12.5px; color: var(--steel); margin-top: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .pc:hover { border-color: var(--graphite); }
@@ -187,6 +196,7 @@
 .inq__items { display: grid; }
 .inq__items li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line-strong); font-feature-settings: 'tnum' 1; }
 .inq__items span { color: var(--steel); }
+.inq__items small { flex: 1; min-width: 0; font-size: 12.5px; color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inq__note { font-size: 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
 .inq__hint { font-size: 12.5px; color: var(--steel); margin-top: 10px; }
 .inq.is-done .inq__hint { color: var(--graphite); font-weight: 520; }
@@ -267,3 +277,38 @@
 }
 @keyframes asst-fade { from { opacity: 0; } }
 @media print { .asst { display: none; } }
+
+/* a buyer's list checked against the catalogue, and the letter built from it */
+.spec, .letter { border: 1px solid var(--line-strong); background: var(--paper); padding: 10px 12px 12px; }
+.spec__t { font-weight: 620; font-size: 15px; }
+.spec__sum { font-size: 12.5px; color: var(--steel); margin-top: 2px; }
+.spec__scroll { overflow: auto; max-height: 340px; margin-top: 8px; scrollbar-width: thin; }
+.spec table { width: 100%; border-collapse: collapse; font-size: 13px; font-feature-settings: 'tnum' 1; }
+.spec th, .spec td { text-align: left; vertical-align: top; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--line); }
+.spec thead th { position: sticky; top: 0; background: var(--paper); font-weight: 600; font-size: 12px; color: var(--steel); border-bottom-color: var(--graphite); white-space: nowrap; }
+.spec__st { width: 14px; }
+.spec__st i { display: block; width: 8px; height: 8px; margin-top: 5px; transform: rotate(45deg); background: var(--line-strong); }
+.spec .is-found .spec__st i { background: var(--graphite); }
+.spec .is-choose .spec__st i { background: var(--signal); outline: 1px solid var(--graphite); }
+.spec .is-missing .spec__st i { background: transparent; outline: 1px solid var(--steel); }
+.spec__src { color: var(--steel); max-width: 9em; overflow-wrap: anywhere; }
+.spec__what b { display: block; font-weight: 600; }
+.spec__what small { display: block; font-size: 12px; color: var(--steel); }
+.spec__what select { max-width: 13em; width: 100%; font: inherit; font-size: 12.5px; padding: 3px; border: 1px solid var(--graphite); background: color-mix(in srgb, var(--signal) 25%, var(--paper)); }
+.spec__q input { width: 4.2em; font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--line-strong); background: transparent; }
+.spec__u select { font: inherit; font-size: 13px; padding: 3px 0; border: 1px solid var(--line-strong); background: transparent; }
+.spec input:focus-visible, .spec select:focus-visible, .letter textarea:focus-visible { outline: 2px solid var(--graphite); outline-offset: 1px; }
+.letter textarea { display: block; width: 100%; margin-top: 8px; resize: vertical; min-height: 220px; font: inherit; font-size: 13px; line-height: 1.45; padding: 8px; border: 1px solid var(--line-strong); background: transparent; color: var(--graphite); }
+.letter__send { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-strong); }
+.letter__send .spec__t, .letter__send .letter__status, .letter__f--wide { grid-column: 1 / -1; }
+.letter__f { display: grid; gap: 3px; font-size: 12px; color: var(--zinc); }
+.letter__f i { font-style: normal; opacity: .7; }
+.letter__f input { font: inherit; font-size: 14px; color: var(--graphite); padding: 7px 8px; border: 1px solid var(--line-strong); background: transparent; border-radius: 0; }
+.letter__f input:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
+.letter__f input.is-error { border-color: var(--signal); }
+.letter__send button { justify-self: start; }
+.letter__status { min-height: 1.3em; font-size: 13px; color: var(--zinc); margin: 0; }
+.letter__done { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--graphite); }
+.asst .form__hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+@media (max-width: 420px) { .letter__send { grid-template-columns: 1fr; } }
+.asst.is-drop .asst__log { outline: 2px dashed var(--graphite); outline-offset: -8px; }

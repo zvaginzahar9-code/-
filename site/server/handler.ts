@@ -1,7 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ErrorCode, ServerEvent } from '../src/assistant/protocol.ts';
 import { SSE_HEADERS, USER_MESSAGES, clientKey, createRateLimiter, encodeEvent, errorResponse, originAllowed, parseBody, readConfig, trimHistory, type AssistantConfig } from './http.ts';
+import { createAnthropicClient } from './anthropic.ts';
 import { createGeminiClient } from './gemini.ts';
+import { createOpenAIClient } from './openai.ts';
 import { ProviderError, createOllamaClient } from './ollama.ts';
 import { runTurn, type ModelClient, type TurnLimits } from './orchestrator.ts';
 
@@ -9,7 +11,8 @@ import { runTurn, type ModelClient, type TurnLimits } from './orchestrator.ts';
  * POST /api/chat — one assistant turn, streamed as server-sent events.
  * GET  /api/chat — whether the assistant is configured (no secrets, no model name).
  * The model is chosen by configuration: a local one through Ollama (the default in development),
- * Google Gemini (the default on the published site when its key is set) or the Anthropic API. Addresses and keys are read on the server and never leave it.
+ * Google Gemini (the default on the published site when its key is set), the Anthropic API (Claude)
+ * or the OpenAI API. Addresses and keys are read on the server and never leave it.
  */
 
 const MAX_BODY_BYTES = 100_000;
@@ -37,7 +40,8 @@ let running = 0;
 function createClient(config: AssistantConfig): ModelClient {
   if (config.provider === 'ollama') return createOllamaClient({ baseUrl: config.ollama.baseUrl!, apiKey: config.ollama.apiKey, numCtx: config.ollama.numCtx, keepAlive: config.ollama.keepAlive, think: config.ollama.think, toolMode: config.ollama.toolMode });
   if (config.provider === 'gemini') return createGeminiClient({ apiKey: config.gemini.apiKey!, baseUrl: config.gemini.baseUrl, thinkingLevel: config.gemini.thinkingLevel });
-  return new Anthropic({ apiKey: config.apiKey!, maxRetries: 1 }) as unknown as ModelClient;
+  if (config.provider === 'openai') return createOpenAIClient({ apiKey: config.openai.apiKey!, baseUrl: config.openai.baseUrl, reasoningEffort: config.effort });
+  return createAnthropicClient({ apiKey: config.apiKey! });
 }
 
 function classify(err: unknown): ErrorCode {

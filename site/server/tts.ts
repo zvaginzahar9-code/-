@@ -1,3 +1,4 @@
+import { detectLang } from '../src/assistant/lang.ts';
 import { clientKey, createRateLimiter, errorResponse, originAllowed, readConfig } from './http.ts';
 
 /**
@@ -105,7 +106,8 @@ export async function handleTts(request: Request, deps: TtsDeps = {}): Promise<R
   if (!apiKey) return errorResponse('not_configured');
 
   const { models, voice, style } = ttsSettings(env);
-  const spoken = speakable(text);
+  // the Russian rewrites are for Russian and Kazakh text; English is read as written
+  const spoken = detectLang(text) === 'en' ? text.replace(/[«»"“”]/g, '') : speakable(text);
   const doFetch = deps.fetch ?? fetch;
   const upstream = new AbortController();
   request.signal?.addEventListener('abort', () => upstream.abort(), { once: true });

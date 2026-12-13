@@ -15,7 +15,7 @@ const engine = {
   spoken: [] as string[],
   speaking: false,
   pending: false,
-  getVoices: () => [{ name: 'Microsoft Pavel', lang: 'ru-RU', localService: true }],
+  getVoices: () => [{ name: 'Microsoft Pavel', lang: 'ru-RU', localService: true }, { name: 'Microsoft Daulet Online (Natural)', lang: 'kk-KZ', localService: false }],
   speak(u: Utterance) {
     this.queue.push(u);
   },
@@ -166,7 +166,14 @@ describe('speaking an answer while it is written', () => {
     made[1].onaudiostart();
     expect(starts).toBe(1); // "listening" was shown once
     made[1].onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'покажи П110-2' } }] });
+    // the service closes its session; the visitor may go on speaking, so listening goes on
     made[1].onend();
+    expect(results).toEqual([]);
+    expect(made).toHaveLength(3);
+    // the pause after a number is long enough only after about two seconds (turn.ts)
+    await new Promise(r => setTimeout(r, 1500));
+    expect(results).toEqual([]);
+    await new Promise(r => setTimeout(r, 1000));
     expect(results).toEqual([{ text: 'покажи П110-2' }]);
   });
 
@@ -196,5 +203,18 @@ describe('speaking an answer while it is written', () => {
     await tick();
     expect(engine.queue.map(u => u.text)).toEqual(['Первое предложение.']);
     s.stop();
+  });
+
+  it('reads an answer with a voice of its language', async () => {
+    engine.queue = [];
+    const g = globalThis as Record<string, unknown>;
+    g.fetch = async () => new Response('{}', { status: 503 });
+    const kk = voice.speakStream({ onStart: () => {}, onWord: () => {}, onEnd: () => {} });
+    await new Promise(r => setTimeout(r, 50));
+    kk.push('Траверса ТМ-56 каталогта бар, сізге қанша керек? ');
+    kk.end();
+    await new Promise(r => setTimeout(r, 50));
+    const said = engine.queue.at(-1) as unknown as { voice: { lang: string } };
+    expect(said.voice.lang).toBe('kk-KZ');
   });
 });

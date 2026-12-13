@@ -8,7 +8,7 @@ import { handle } from '../server/handler.ts';
 const catalog = JSON.parse(readFileSync(new URL('../src/data/catalog.json', import.meta.url), 'utf8'));
 const bySlug = new Map(catalog.map(t => [t.slug, t]));
 const STEPS = ['Найди опоры для ЛЭП 110 кВ', 'Сравни два подходящих варианта', 'Покажи технические характеристики выбранной опоры', 'Открой раздел каталога', 'Подготовь заявку на выбранный товар'];
-const EXPECT = [['search_catalog'], ['compare_towers'], ['get_tower_details'], ['go_to_section', 'filter_catalog'], ['prepare_inquiry']];
+const EXPECT = [['search_catalog'], ['compare_towers'], ['get_product_details'], ['go_to_section', 'filter_catalog'], ['prepare_inquiry']];
 const models = process.argv.slice(2);
 if (!models.length) models.push('qwen3:8b', 'mistral:latest');
 
@@ -78,7 +78,7 @@ for (const model of models) {
       if (e.t === 'action') notes.push(`Действие «${e.action.kind}» — выполнено на странице`);
       if (e.t === 'inquiry') notes.push(`Показан черновик заявки: ${e.draft.items.map(x => x.mark + (x.quantity ? ` ${x.quantity} шт.` : '')).join(', ') || 'без позиций'}; пользователь его пока не подтвердил`);
     }
-    const called = r.events.filter(e => ['products', 'details', 'compare', 'action', 'inquiry'].includes(e.t)).map(e => (e.t === 'products' ? 'search_catalog' : e.t === 'details' ? 'get_tower_details' : e.t === 'compare' ? 'compare_towers' : e.t === 'inquiry' ? 'prepare_inquiry' : { section: 'go_to_section', filter: 'filter_catalog', open_tower: 'open_tower_sheet', compare: 'open_comparison' }[e.action.kind]));
+    const called = r.events.filter(e => ['products', 'details', 'compare', 'action', 'inquiry'].includes(e.t)).map(e => (e.t === 'products' ? 'search_catalog' : e.t === 'details' ? 'get_product_details' : e.t === 'compare' ? 'compare_towers' : e.t === 'inquiry' ? 'prepare_inquiry' : { section: 'go_to_section', filter: 'filter_catalog', open_tower: 'open_product_sheet', compare: 'open_comparison' }[e.action.kind]));
     const ok = EXPECT[i].some(x => called.includes(x)) && !r.events.some(e => e.t === 'error');
     seen.push(...shown);
     const problems = check(r.text, seen);

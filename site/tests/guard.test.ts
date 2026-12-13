@@ -7,7 +7,7 @@ import { parseEvents } from '../src/assistant/stream';
 import { scriptedClient, type Step } from './fake-model';
 
 const user = (...texts: string[]): ChatTurn[] => texts.map(content => ({ role: 'user', content }));
-const details = (mark: string) => JSON.stringify(runTool('get_tower_details', { mark }).result);
+const details = (mark: string) => JSON.stringify(runTool('get_product_details', { mark }).result);
 const kinds = (text: string, o: { history?: ChatTurn[]; toolResults?: string[]; failedActions?: string[] } = {}) =>
   checkAnswer({ text, history: o.history ?? user('вопрос'), toolResults: o.toolResults ?? [], failedActions: o.failedActions ?? [] }).map(v => v.kind);
 
@@ -42,7 +42,7 @@ describe('answers that the sources support are left alone', () => {
     expect(kinds('Ничего не отправлено: перенесите черновик в форму.')).toEqual([]);
     expect(kinds('Сведений о том, есть ли опора в наличии на складе, у меня нет.')).toEqual([]);
     expect(kinds('Я — Навигатор, ассистент сайта: помогу найти опору в каталоге.')).toEqual([]);
-    expect(kinds('Не удалось открыть чертёж: такой марки нет.', { failedActions: ['open_tower_sheet'], history: user('Открой П999-9') })).toEqual([]);
+    expect(kinds('Не удалось открыть чертёж: такой марки нет.', { failedActions: ['open_product_sheet'], history: user('Открой П999-9') })).toEqual([]);
     expect(kinds('Открываю лист П110-2.', { failedActions: [] })).toEqual([]);
   });
 
@@ -89,7 +89,7 @@ describe('unsupported statements are found', () => {
   });
 
   it('a failed page action described as done', () => {
-    const o = { failedActions: ['open_tower_sheet'], history: user('Открой чертёж П999-9') };
+    const o = { failedActions: ['open_product_sheet'], history: user('Открой чертёж П999-9') };
     expect(kinds('Открываю чертёж опоры П999-9.', o)).toEqual(['action']);
     expect(kinds('Чертёж открыт на странице.', o)).toEqual(['action']);
   });
@@ -101,7 +101,7 @@ describe('the replacement text states only what is certain', () => {
       for (const shown of [{ cards: true, failedAction: false }, { cards: false, failedAction: true }]) {
         const text = safeAnswer([{ kind, what: 'x' }], shown);
         expect(text.length).toBeGreaterThan(20);
-        expect(kinds(text, { failedActions: shown.failedAction ? ['open_tower_sheet'] : [] })).toEqual([]);
+        expect(kinds(text, { failedActions: shown.failedAction ? ['open_product_sheet'] : [] })).toEqual([]);
       }
     }
   });
@@ -169,13 +169,13 @@ describe('in a turn', () => {
 
   it('an answer built from the tool result is delivered unchanged', async () => {
     const answer = 'Опора П110-2: высота 31 м, масса 2726 кг.';
-    const { shown, types } = await turn([{ tool: 'get_tower_details', input: { mark: 'П110-2' } }, { text: answer }], 'Характеристики П110-2');
+    const { shown, types } = await turn([{ tool: 'get_product_details', input: { mark: 'П110-2' } }, { text: answer }], 'Характеристики П110-2');
     expect(types).toEqual(['details', 'done']);
     expect(shown).toBe(answer.replace(/ $/, ''));
   });
 
   it('a failed action announced as done is replaced by the truth, and no action reaches the page', async () => {
-    const { shown, types } = await turn([{ tool: 'open_tower_sheet', input: { mark: 'П999-9' }, text: 'Открываю чертёж П999-9. ' }, { text: 'Чертёж открыт.' }], 'Открой чертёж П999-9');
+    const { shown, types } = await turn([{ tool: 'open_product_sheet', input: { mark: 'П999-9' }, text: 'Открываю чертёж П999-9. ' }, { text: 'Чертёж открыт.' }], 'Открой чертёж П999-9');
     expect(types).toEqual(['retract', 'retract', 'done']);
     expect(shown).toContain('не удалось');
     expect(types).not.toContain('action');
@@ -204,7 +204,7 @@ describe('in a turn', () => {
 
   it('an invented quantity does not reach the draft, and the model is told so', async () => {
     const { events, requests } = await turn([{ tool: 'prepare_inquiry', input: { items: [{ mark: 'П110-2', quantity: 1 }], note: 'Регион: Казахстан, срочно' } }, { text: 'Черновик готов.' }], 'Подготовь заявку на П110-2');
-    expect(find(events, 'inquiry')!.draft).toEqual({ items: [{ slug: 'p110-2', mark: 'П110-2', quantity: null }], note: null });
+    expect(find(events, 'inquiry')!.draft).toEqual({ items: [{ slug: 'p110-2', mark: 'П110-2', name: 'Стальная опора ВЛ 110 кВ П110-2', quantity: null, unit: null }], note: null });
     expect(JSON.stringify(requests[1].messages.at(-1))).toContain('ignored_arguments');
   });
 

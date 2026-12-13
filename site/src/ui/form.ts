@@ -1,10 +1,20 @@
 import { $ } from '../core/env';
 
 /**
- * Request form. The presentation gives only a phone number, so by default the form
- * assembles the request and offers to call or copy it. To deliver requests automatically,
- * set `data-endpoint` on the form to a POST URL that accepts JSON (see README).
+ * Request form. When the server can deliver requests (/api/lead: the sales department's
+ * Telegram chat), the form sends them there. Otherwise, or if sending fails, it assembles the
+ * request and offers to call or copy it. `data-endpoint` on the form overrides the address.
  */
+let delivery: Promise<string | null> | null = null;
+function deliveryEndpoint(form: HTMLFormElement): Promise<string | null> {
+  if (form.dataset.endpoint) return Promise.resolve(form.dataset.endpoint);
+  delivery ??= fetch('/api/lead', { headers: { Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : null))
+    .then((j: { configured?: boolean } | null) => (j?.configured ? '/api/lead' : null))
+    .catch(() => null);
+  return delivery;
+}
+
 export function initForm() {
   const form = $<HTMLFormElement>('[data-form]');
   const status = $('[data-form-status]');
@@ -27,17 +37,23 @@ export function initForm() {
     }
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const text = `Запрос расчёта поставки\nИмя: ${data.name}\nКомпания: ${data.company || '—'}\nТелефон: ${data.phone}\n${data.message ? 'Задача: ' + data.message : ''}`;
-    const endpoint = form.dataset.endpoint;
+    const endpoint = await deliveryEndpoint(form);
     if (endpoint) {
       status.textContent = 'Отправляем…';
+      const submit = form.querySelector<HTMLButtonElement>('[type="submit"]');
+      if (submit) submit.disabled = true;
       try {
-        const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        const body = { ...data, source: form.dataset.source ?? 'form', page: location.href };
+        const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (!r.ok) throw new Error(String(r.status));
         status.textContent = 'Запрос отправлен. Мы свяжемся с вами по указанному телефону.';
         form.reset();
+        delete form.dataset.source;
         return;
       } catch {
         status.textContent = 'Не удалось отправить запрос. Позвоните нам или скопируйте текст запроса.';
+      } finally {
+        if (submit) submit.disabled = false;
       }
     }
     status.innerHTML = '';

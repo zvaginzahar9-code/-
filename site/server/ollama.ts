@@ -127,9 +127,9 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 
 Шаги:
 - search_catalog — найти или подобрать опоры (по классу напряжения, марке, высоте, массе).
-- get_tower_details — показать характеристики одной опоры.
+- get_product_details — показать характеристики одной опоры.
 - compare_towers — сравнить 2–3 опоры в чате.
-- open_tower_sheet — открыть на сайте чертёж опоры.
+- open_product_sheet — открыть на сайте чертёж опоры.
 - go_to_section — перейти к разделу сайта: catalog, production, experience, request, contacts, top.
 - filter_catalog — показать в каталоге на странице группу опор (класс напряжения, вид «таблица» или «линейка»).
 - open_comparison — открыть сравнение на странице.
@@ -149,13 +149,13 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 Пользователь: Сравни П110-2 и У110-2
 {"tool":"compare_towers","arguments":{"marks":["П110-2","У110-2"]}}
 Пользователь: Покажи характеристики У110-1
-{"tool":"get_tower_details","arguments":{"mark":"У110-1"}}
+{"tool":"get_product_details","arguments":{"mark":"У110-1"}}
 Пользователь: Открой раздел каталога
 {"tool":"go_to_section","arguments":{"section":"catalog"}}
 Пользователь: Покажи в каталоге опоры 220 кВ таблицей
 {"tool":"filter_catalog","arguments":{"voltage_kv":220,"mark_query":null,"view":"table"}}
 Пользователь: Открой чертёж П110-2
-{"tool":"open_tower_sheet","arguments":{"mark":"П110-2"}}
+{"tool":"open_product_sheet","arguments":{"mark":"П110-2"}}
 Пользователь: Подготовь заявку на 1У110-1
 {"tool":"prepare_inquiry","arguments":{"items":[{"mark":"1У110-1","quantity":null}],"note":null}}
 Пользователь: Как вы защищаете металл от коррозии?

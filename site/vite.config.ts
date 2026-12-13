@@ -2,6 +2,9 @@ import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { handle } from './server/handler.ts';
+import { handleSpec } from './server/spec-handler.ts';
+import { handleStt } from './server/stt.ts';
+import { handleLead } from './server/lead.ts';
 import { handleTts } from './server/tts.ts';
 
 interface Item { slug: string; mark: string; kv: number; H: number | null; h: number | null; L: number | null; mass: number | null; project: string | null }
@@ -27,7 +30,7 @@ function catalogTable(): Plugin {
 }
 
 /**
- * Serves the assistant endpoints (/api/chat and /api/tts, Vercel Functions in production) from the
+ * Serves the assistant endpoints (/api/chat, /api/tts, /api/stt, /api/spec and /api/lead, Vercel Functions in production) from the
  * dev and preview servers. ASSISTANT_FAKE=1 swaps the model for a scripted double so the
  * interface can be exercised without an API key; that path does not exist in the deployed function.
  */
@@ -36,13 +39,16 @@ function assistantApi(mode: string): Plugin {
   const fake = env.ASSISTANT_FAKE === '1' ? import('./tests/fake-model.ts').then(m => m.demoClient().client) : null;
   const middleware: Connect.NextHandleFunction = async (req, res: ServerResponse, next) => {
     const tts = req.url?.startsWith('/api/tts');
-    if (!req.url?.startsWith('/api/chat') && !tts) return next();
+    const stt = req.url?.startsWith('/api/stt');
+    const spec = req.url?.startsWith('/api/spec');
+    const lead = req.url?.startsWith('/api/lead');
+    if (!req.url?.startsWith('/api/chat') && !tts && !stt && !spec && !lead) return next();
     try {
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const c of req) {
         size += (c as Buffer).length;
-        if (size > 200_000) {
+        if (size > (spec ? 4_500_000 : stt ? 1_600_000 : 200_000)) {
           res.statusCode = 413;
           return void res.end();
         }
@@ -55,7 +61,7 @@ function assistantApi(mode: string): Plugin {
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks);
       const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body, signal: abort.signal });
       const client = await fake;
-      const response = tts ? await handleTts(request, { env }) : await handle(request, client ? { env: { ...env, ASSISTANT_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'fake' }, createClient: () => client, limit: () => ({ ok: true, retryAfter: 0 }) } : { env });
+      const response = lead ? await handleLead(request, { env }) : spec ? await handleSpec(request, { env }) : stt ? await handleStt(request, { env }) : tts ? await handleTts(request, { env }) : await handle(request, client ? { env: { ...env, ASSISTANT_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'fake' }, createClient: () => client, limit: () => ({ ok: true, retryAfter: 0 }) } : { env });
       res.statusCode = response.status;
       response.headers.forEach((v, k) => res.setHeader(k, v));
       if (!response.body) return void res.end();

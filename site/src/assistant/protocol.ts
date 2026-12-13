@@ -11,6 +11,8 @@ export const VOLTAGES = [35, 110, 220, 330, 500] as const;
 export interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
+  /** a user turn dictated by voice: speech recognition may have misheard marks and numbers */
+  spoken?: boolean;
 }
 export interface ChatRequest {
   messages: ChatTurn[];
@@ -42,15 +44,51 @@ export interface CompareRow {
   differs: boolean;
 }
 
+/**
+ * Any product of the site: a tower of the lineup or a product of the «Изделия» section.
+ * Only what the catalogue states; `null` means the catalogue has no value.
+ */
+export interface GoodCard {
+  slug: string;
+  kind: 'tower' | 'item';
+  mark: string;
+  name: string;
+  /** catalogue section the product is in */
+  group: string;
+  /** preview picture relative to the site root, or null */
+  image: string | null;
+  /** the picture shows the product type, not this mark's drawing */
+  illustration: boolean;
+  mass: number | null;
+  H: number | null;
+  doc: string | null;
+}
+export interface GoodDetails extends GoodCard {
+  specs: { label: string; value: string }[];
+  note: string | null;
+}
+/** how a found product relates to what was asked: the exact mark, a mark of the named family, a near spelling, or a name match */
+export type MatchKind = 'exact' | 'family' | 'fuzzy' | 'words';
+
 /** Things the page does on the assistant's behalf. Each one is validated on the server. */
 export type UiAction =
   | { kind: 'open_tower'; slug: string; mark: string }
+  | { kind: 'open_item'; slug: string; mark: string }
   | { kind: 'section'; section: SectionId }
   | { kind: 'filter'; kv: number | null; query: string | null; view: 'line' | 'table' | null }
   | { kind: 'compare'; slugs: string[]; marks: string[] };
 
+export interface InquiryItem {
+  slug: string;
+  mark: string;
+  /** product name as on the site; older drafts (towers only) may lack it */
+  name?: string;
+  quantity: number | null;
+  /** шт, комплект, т, кг, м; null = pieces by default */
+  unit?: string | null;
+}
 export interface InquiryDraft {
-  items: { slug: string; mark: string; quantity: number | null }[];
+  items: InquiryItem[];
   note: string | null;
 }
 
@@ -63,6 +101,9 @@ export type ServerEvent =
   | { t: 'retract' }
   | { t: 'products'; items: ProductCard[]; total: number }
   | { t: 'details'; item: ProductDetails }
+  /** products of any kind found for what the visitor named; ambiguous = the assistant must ask which one */
+  | { t: 'goods'; items: (GoodCard & { match: MatchKind })[]; total: number; ambiguous: boolean }
+  | { t: 'good'; item: GoodDetails }
   | { t: 'compare'; items: ProductCard[]; rows: CompareRow[] }
   | { t: 'action'; action: UiAction }
   | { t: 'inquiry'; draft: InquiryDraft }
@@ -75,3 +116,27 @@ export const LIMITS = {
   maxAssistantChars: 4000,
   maxTotalChars: 24000,
 } as const;
+
+export type LineStatus = 'found' | 'choose' | 'missing';
+
+export interface SpecCandidate {
+  slug: string;
+  mark: string;
+  name: string;
+  group: string;
+}
+
+/** One line of a buyer's list checked against the catalogue (server/spec.ts). */
+export interface SpecLine {
+  /** the line as it was in the file */
+  source: string;
+  status: LineStatus;
+  /** the product when it is certain */
+  slug: string | null;
+  mark: string | null;
+  name: string | null;
+  /** for `choose`: the products the line may mean, best first */
+  candidates: SpecCandidate[];
+  quantity: number | null;
+  unit: string | null;
+}

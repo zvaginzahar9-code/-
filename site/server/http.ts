@@ -2,7 +2,7 @@ import { LIMITS, type ChatTurn, type ErrorCode, type ServerEvent } from '../src/
 
 /** Request validation, origin check, rate limiting and SSE framing for /api/chat. */
 
-export type ProviderName = 'ollama' | 'gemini' | 'anthropic';
+export type ProviderName = 'ollama' | 'gemini' | 'anthropic' | 'openai';
 
 export interface AssistantConfig {
   provider: ProviderName;
@@ -14,6 +14,8 @@ export interface AssistantConfig {
   effort: 'low' | 'medium' | 'high';
   /** gemini */
   gemini: { apiKey: string | null; baseUrl: string; thinkingLevel: 'minimal' | 'low' | 'medium' | 'high' };
+  /** openai */
+  openai: { apiKey: string | null; baseUrl: string };
   /** ollama */
   ollama: { baseUrl: string | null; apiKey: string | null; numCtx: number; keepAlive: string; think: boolean; toolMode: 'native' | 'json' };
 }
@@ -32,12 +34,14 @@ export function readConfig(env: Record<string, string | undefined>): AssistantCo
   // key is set and no gateway to a local model is configured.
   const named = env.ASSISTANT_PROVIDER?.trim().toLowerCase();
   const provider: ProviderName =
-    named === 'anthropic' || named === 'gemini' || named === 'ollama' ? named : hosted && geminiKey && !env.OLLAMA_BASE_URL?.trim() ? 'gemini' : 'ollama';
+    named === 'anthropic' || named === 'gemini' || named === 'ollama' || named === 'openai' ? named : hosted && geminiKey && !env.OLLAMA_BASE_URL?.trim() ? 'gemini' : 'ollama';
   const levels = ['minimal', 'low', 'medium', 'high'] as const;
   const level = env.GEMINI_THINKING_LEVEL?.trim().toLowerCase() as (typeof levels)[number];
   const baseUrl = env.OLLAMA_BASE_URL?.trim() || (hosted ? null : 'http://127.0.0.1:11434');
   const numCtx = Number(env.OLLAMA_NUM_CTX);
-  const model = env.ASSISTANT_MODEL?.trim() || (provider === 'ollama' ? 'qwen3:8b' : provider === 'gemini' ? 'gemini-3.5-flash-lite' : 'claude-opus-5-5');
+  const openaiKey = env.OPENAI_API_KEY?.trim() || null;
+  const DEFAULT_MODEL: Record<ProviderName, string> = { ollama: 'qwen3:8b', gemini: 'gemini-3.5-flash-lite', anthropic: 'claude-sonnet-5-5', openai: 'gpt-6.1-terra' };
+  const model = env.ASSISTANT_MODEL?.trim() || DEFAULT_MODEL[provider];
   // native tool calling is trusted only where it was verified (qwen3); other local models get
   // the schema-constrained JSON protocol unless told otherwise
   const mode = env.ASSISTANT_TOOL_MODE?.trim().toLowerCase();
@@ -45,9 +49,10 @@ export function readConfig(env: Record<string, string | undefined>): AssistantCo
   return {
     provider,
     model,
-    configured: provider === 'ollama' ? baseUrl !== null : provider === 'gemini' ? geminiKey !== null : apiKey !== null,
+    configured: provider === 'ollama' ? baseUrl !== null : provider === 'gemini' ? geminiKey !== null : provider === 'openai' ? openaiKey !== null : apiKey !== null,
     apiKey,
     effort: EFFORTS.includes(effort) ? effort : 'low',
+    openai: { apiKey: openaiKey, baseUrl: env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com' },
     gemini: { apiKey: geminiKey, baseUrl: env.GEMINI_BASE_URL?.trim() || 'https://generativelanguage.googleapis.com', thinkingLevel: levels.includes(level) ? level : 'minimal' },
     ollama: { baseUrl, apiKey: env.OLLAMA_API_KEY?.trim() || null, numCtx: Number.isInteger(numCtx) && numCtx >= 2048 && numCtx <= 65536 ? numCtx : 8192, keepAlive: /^-?\d+[smh]?$/.test(env.OLLAMA_KEEP_ALIVE?.trim() ?? '') ? env.OLLAMA_KEEP_ALIVE!.trim() : '30m', think: env.ASSISTANT_THINK === '1', toolMode },
   };
@@ -96,12 +101,12 @@ export function parseBody(body: unknown): ChatTurn[] | null {
   let total = 0;
   for (const m of list) {
     if (!m || typeof m !== 'object') return null;
-    const { role, content } = m as Record<string, unknown>;
+    const { role, content, spoken } = m as Record<string, unknown>;
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') return null;
     const text = content.trim();
     if (!text || text.length > (role === 'user' ? LIMITS.maxUserChars : LIMITS.maxAssistantChars)) return null;
     total += text.length;
-    turns.push({ role, content: text });
+    turns.push(role === 'user' && spoken === true ? { role, content: text, spoken: true } : { role, content: text });
   }
   if (total > LIMITS.maxTotalChars || turns[0].role !== 'user' || turns[turns.length - 1].role !== 'user') return null;
   return turns;

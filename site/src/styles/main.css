@@ -602,6 +602,7 @@ ol, ul { padding: 0; list-style: none; }
 .field.is-error input { border-bottom-color: #ff6b4a; }
 .form__submit { justify-self: start; margin-top: 10px; }
 .form__status { grid-column: 1 / -1; font-size: 15px; color: var(--zinc); min-height: 1.5em; }
+.form__hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .form__status a { color: var(--signal); }
 .form__status button { color: var(--signal); text-decoration: underline; text-underline-offset: 3px; }
 .ftr { background: var(--graphite); color: var(--zinc); padding: 40px var(--gutter) 0; display: grid; grid-template-columns: repeat(12, 1fr); gap: 24px 16px; font-size: 15px; border-top: 1px solid color-mix(in srgb, var(--paper) 14%, transparent); overflow: hidden; }

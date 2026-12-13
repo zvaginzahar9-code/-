@@ -49,18 +49,18 @@ describe('product search', () => {
 describe('missing product information', () => {
   it('keeps absent values as null and never fills them in', () => {
     const noProject = catalog.find(t => t.project === null)!;
-    const out = runTool('get_tower_details', { mark: noProject.mark });
+    const out = runTool('get_product_details', { mark: noProject.mark });
     expect((out.result as { project: unknown }).project).toBeNull();
     expect(event(out.events, 'details')!.item.project).toBeNull();
   });
 
   it('passes on the caveat recorded with the source data', () => {
-    const out = runTool('get_tower_details', { mark: '1П35-2' });
+    const out = runTool('get_product_details', { mark: '1П35-2' });
     expect((out.result as { note: string }).note).toContain('20,89');
   });
 
   it('refuses an unknown mark and offers real ones', () => {
-    const out = runTool('get_tower_details', { mark: 'П110-99' });
+    const out = runTool('get_product_details', { mark: 'П110-99' });
     expect(out.isError).toBe(true);
     expect(out.events).toBeUndefined();
     for (const m of suggest('П110')) expect(catalog.some(t => t.mark === m)).toBe(true);
@@ -105,10 +105,10 @@ describe('incorrect or incomplete tool arguments', () => {
     ['search_catalog', { ...none, sort: 'price' }],
     ['search_catalog', { ...none, height_max_m: 'высокая' }],
     ['search_catalog', { ...none, query: { $ne: null } }],
-    ['get_tower_details', {}],
-    ['get_tower_details', { mark: 42 }],
-    ['get_tower_details', { mark: 'П'.repeat(200) }],
-    ['open_tower_sheet', { mark: '../../etc/passwd' }],
+    ['get_product_details', {}],
+    ['get_product_details', { mark: 42 }],
+    ['get_product_details', { mark: 'П'.repeat(200) }],
+    ['open_product_sheet', { mark: '../../etc/passwd' }],
     ['go_to_section', { section: 'admin' }],
     ['go_to_section', {}],
     ['filter_catalog', { voltage_kv: 1150, mark_query: null, view: null }],
@@ -132,7 +132,7 @@ describe('incorrect or incomplete tool arguments', () => {
 describe('unauthorized actions', () => {
   it('exposes only the declared tools', () => {
     expect(toolDefinitions.map(t => t.name).sort()).toEqual(
-      ['compare_towers', 'filter_catalog', 'get_tower_details', 'go_to_section', 'open_comparison', 'open_tower_sheet', 'prepare_inquiry', 'search_catalog'].sort(),
+      ['compare_towers', 'filter_catalog', 'find_products', 'get_product_details', 'go_to_section', 'open_comparison', 'open_product_sheet', 'prepare_inquiry', 'search_catalog'].sort(),
     );
   });
 
@@ -149,7 +149,7 @@ describe('unauthorized actions', () => {
 
 describe('navigation actions', () => {
   it('opens a sheet only for a tower that exists, by its real slug', () => {
-    const out = runTool('open_tower_sheet', { mark: 'у110-2тс' });
+    const out = runTool('open_product_sheet', { mark: 'у110-2тс' });
     expect(event(out.events, 'action')!.action).toEqual({ kind: 'open_tower', slug: 'u110-2ts', mark: 'У110-2ТС' });
   });
 
@@ -174,8 +174,8 @@ describe('inquiry', () => {
     const out = runTool('prepare_inquiry', { items: [{ mark: 'П110-2', quantity: 40 }, { mark: 'У110-2', quantity: null }], note: 'ВЛ 110 кВ, Карагандинская область' });
     expect(event(out.events, 'inquiry')!.draft).toEqual({
       items: [
-        { slug: 'p110-2', mark: 'П110-2', quantity: 40 },
-        { slug: 'u110-2', mark: 'У110-2', quantity: null },
+        { slug: 'p110-2', mark: 'П110-2', name: 'Стальная опора ВЛ 110 кВ П110-2', quantity: 40, unit: null },
+        { slug: 'u110-2', mark: 'У110-2', name: 'Стальная опора ВЛ 110 кВ У110-2', quantity: null, unit: null },
       ],
       note: 'ВЛ 110 кВ, Карагандинская область',
     });
@@ -187,5 +187,41 @@ describe('inquiry', () => {
     const out = runTool('prepare_inquiry', { items: [{ mark: 'П999-1', quantity: 3 }], note: null });
     expect(out.isError).toBe(true);
     expect(out.events).toBeUndefined();
+  });
+});
+
+describe('any product of the site', () => {
+  it('find_products recognises a dictated mark and shows the card', () => {
+    const out = runTool('find_products', { query: 'тэ эм пятьдесят шесть', kind: null, limit: null });
+    const ev = event(out.events, 'goods')!;
+    expect(ev.items[0].mark).toBe('ТМ-56');
+    expect(ev.items[0].match).toBe('exact');
+    expect(ev.ambiguous).toBe(false);
+  });
+
+  it('find_products asks rather than picks when only a near mark is found', () => {
+    const out = runTool('find_products', { query: 'ТН-56', kind: null, limit: null });
+    expect(event(out.events, 'goods')!.ambiguous).toBe(true);
+    expect((out.result as { how_to_answer: string }).how_to_answer).toMatch(/спроси/);
+  });
+
+  it('opens the sheet of a product from the «Изделия» section', () => {
+    const out = runTool('open_product_sheet', { mark: 'ТМ-56' });
+    expect(event(out.events, 'action')!.action).toMatchObject({ kind: 'open_item', mark: 'ТМ-56' });
+  });
+
+  it('drafts a request for products of any kind with units', () => {
+    const out = runTool('prepare_inquiry', { items: [{ mark: 'ТМ-56', quantity: 40, unit: 'штук' }, { mark: 'П110-2', quantity: 2.5, unit: 'тонн' }], note: null });
+    expect(event(out.events, 'inquiry')!.draft.items).toMatchObject([
+      { mark: 'ТМ-56', quantity: 40, unit: 'шт' },
+      { slug: 'p110-2', quantity: 2.5, unit: 'т' },
+    ]);
+  });
+
+  it('does not draft when a mark has several candidates, and lists them', () => {
+    const out = runTool('prepare_inquiry', { items: [{ mark: 'ТН-56', quantity: 3, unit: null }], note: null });
+    expect(out.isError).toBe(true);
+    expect(out.events).toBeUndefined();
+    expect(JSON.stringify(out.result)).toContain('ТМ-56');
   });
 });

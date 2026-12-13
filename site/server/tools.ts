@@ -1,6 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { SECTIONS, VOLTAGES, type SectionId, type ServerEvent } from '../src/assistant/protocol.ts';
 import { compareTowers, resolveTower, searchCatalog, suggest, toDetails, type SearchInput } from './catalog.ts';
+import { findGoods, isAmbiguous, resolveGood, toGoodCard, toGoodDetails, type Good } from './products.ts';
+import { normalizeSpoken } from './speech-norm.ts';
 
 /**
  * The assistant's tools. Each one is read-only against the catalogue or produces a
@@ -55,6 +57,34 @@ function resolveMany(input: unknown) {
   return { towers: unique };
 }
 
+/** A product named by the model: the one product, or the candidates to ask the visitor about. */
+function resolveRef(ref: string | null): { good: Good } | { error: ToolOutcome } {
+  if (!ref) return { error: fail('Нужна марка изделия.') };
+  const direct = resolveGood(ref);
+  if (direct) return { good: direct };
+  const m = findGoods(ref, { limit: 6 });
+  if (m.length && !isAmbiguous(m)) return { good: m[0].good };
+  if (!m.length) return { error: fail('Такого изделия в каталоге нет.', { asked: ref }) };
+  return {
+    error: fail('По этой марке несколько вариантов — спроси пользователя, какой нужен.', {
+      asked: ref,
+      candidates: m.map(x => ({ mark: x.good.mark, name: x.good.name, group: x.good.group, match: x.kind })),
+    }),
+  };
+}
+
+const UNITS = ['шт', 'компл', 'т', 'кг', 'м', 'п.м', 'м2', 'м3'] as const;
+const unitOf = (v: unknown): string | null => {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const u = v.trim().toLowerCase().replace(/\.$/, '');
+  if (/^(шт|штук|штуки|штука|pcs|pc|pieces|дана)$/.test(u)) return 'шт';
+  if (/^(компл|комплект|комплекта|комплектов|set|sets)$/.test(u)) return 'компл';
+  if (/^(т|тн|тонн|тонна|тонны|t|ton|tons|tonnes)$/.test(u)) return 'т';
+  if (/^(кг|kg)$/.test(u)) return 'кг';
+  if (/^(м|метр|метров|m|п\.?\s?м)$/.test(u)) return 'м';
+  return (UNITS as readonly string[]).includes(u) ? u : null;
+};
+
 const SECTION_NAMES: Record<SectionId, string> = {
   top: 'начало страницы',
   production: 'Производство',
@@ -70,11 +100,51 @@ const UI_NOTE = 'Команда передана странице пользов
 
 const specs: ToolSpec[] = [
   {
+    label: 'Ищу изделие в каталоге',
+    definition: {
+      name: 'find_products',
+      description:
+        'Находит любые изделия сайта — опоры ЛЭП, мачты, молниеотводы, порталы ОРУ, опоры контактной сети, сваи, металлоконструкции 0,4–35 кВ (траверсы, оголовки, кронштейны и т. п.), железобетонные изделия — по марке или словам названия и показывает их пользователю карточками. Главный инструмент, когда пользователь называет или диктует товар: передавай его слова как есть, даже если марка искажена распознаванием речи («пэ эс сто десять пять вэ», «траверса тм пятьдесят шесть») — сопоставление марок делает сервер. Результат: items с полем match (exact — точная марка; family — марки названного семейства; fuzzy — похожая марка, возможна ошибка; words — совпадение по названию) и ambiguous: если true — не выбирай сам, спроси пользователя, какой вариант нужен.',
+      input_schema: object({
+        query: { type: 'string', description: 'Слова пользователя о товаре: марка и/или название, как сказано.' },
+        kind: nullable('string', { enum: ['tower', 'item', null], description: 'tower — только опоры ЛЭП, item — только раздел «Изделия», null — всё.' }),
+        limit: nullable('integer', { description: 'Сколько записей показать, 1–12. null — 6.' }),
+      }),
+    },
+    run(input) {
+      const query = str(input.query, 200);
+      if (!query) return fail('Нужен текст запроса: марка или название изделия.');
+      const kind = input.kind === 'tower' || input.kind === 'item' ? input.kind : null;
+      const limit = num(input.limit, 1, 12) ?? 6;
+      const all = findGoods(query, { kind, limit: 40 });
+      const ambiguous = isAmbiguous(all);
+      // a sure match is shown alone: the rest of its family would only crowd the answer
+      const items = (ambiguous ? all : all.filter(m => m.kind === 'exact')).slice(0, limit);
+      const cards = items.map(m => ({ ...toGoodCard(m.good), match: m.kind }));
+      if (!items.length) {
+        return { result: { total: 0, items: [], heard_as: normalizeSpoken(query), hint: 'Ничего не найдено. Скажи об этом и попроси уточнить марку (можно продиктовать по буквам) или назвать изделие словами.' }, events: [{ t: 'goods', items: [], total: 0, ambiguous: false }] };
+      }
+      return {
+        result: {
+          total: all.length,
+          shown: items.length,
+          ambiguous,
+          heard_as: normalizeSpoken(query),
+          items: cards.map(({ image, illustration, ...rest }) => rest),
+          how_to_answer: ambiguous
+            ? 'Карточки показаны. Вариантов несколько или марка распознана неточно: коротко назови варианты и спроси, какой нужен. Не выбирай сам.'
+            : SHOWN,
+        },
+        events: [{ t: 'goods', items: cards, total: all.length, ambiguous }],
+      };
+    },
+  },
+  {
     label: 'Ищу в каталоге',
     definition: {
       name: 'search_catalog',
       description:
-        'Ищет опоры в каталоге сайта и показывает найденные пользователю карточками. Вызывай, когда нужно подобрать опоры по марке, классу напряжения, высоте или массе, или когда пользователь называет марку неточно. query сопоставляется с маркой опоры, маркой провода, номером типового проекта и текстом характеристик. Возвращает до limit записей и общее число подходящих (total).',
+        'Подбирает опоры ЛЭП (только опоры, 112 марок) по характеристикам — классу напряжения, высоте, массе — и показывает карточками. Для поиска любого товара по марке или названию используй find_products. query сопоставляется с маркой опоры, маркой провода, номером типового проекта и текстом характеристик. Возвращает до limit записей и общее число подходящих (total).',
       input_schema: object({
         query: nullable('string', { description: 'Марка или её часть («П110», «У220-2»), марка провода («АС-150») либо номер типового проекта. null — без текстового условия.' }),
         voltage_kv: nullable('integer', { enum: [...VOLTAGES, null], description: 'Класс напряжения, кВ.' }),
@@ -116,18 +186,24 @@ const specs: ToolSpec[] = [
   {
     label: 'Открываю характеристики',
     definition: {
-      name: 'get_tower_details',
+      name: 'get_product_details',
       description:
-        'Возвращает полную таблицу характеристик одной опоры из каталога и показывает её пользователю развёрнутой карточкой. Вызывай перед тем, как называть характеристики конкретной опоры.',
-      input_schema: object({ mark: { type: 'string', description: 'Марка опоры, например «П110-2».' } }),
+        'Возвращает полную таблицу характеристик одного изделия (опоры ЛЭП или любого изделия каталога) и показывает её пользователю карточкой. Вызывай перед тем, как называть характеристики конкретного изделия.',
+      input_schema: object({ mark: { type: 'string', description: 'Марка изделия, например «П110-2» или «ТМ-56».' } }),
     },
     run(input) {
-      const ref = str(input.mark, 40);
-      const t = ref ? resolveTower(ref) : null;
-      if (!t) return fail('Такой марки нет в каталоге.', { similar: ref ? suggest(ref) : [] });
-      const item = toDetails(t);
-      const { image, ...forModel } = item;
-      return { result: { ...forModel, how_to_answer: SHOWN }, events: [{ t: 'details', item }] };
+      const ref = str(input.mark, 80);
+      const tower = ref ? resolveTower(ref) : null;
+      if (tower) {
+        const item = toDetails(tower);
+        const { image, ...forModel } = item;
+        return { result: { ...forModel, how_to_answer: SHOWN }, events: [{ t: 'details', item }] };
+      }
+      const r = resolveRef(ref);
+      if ('error' in r) return r.error;
+      const item = toGoodDetails(r.good);
+      const { image, illustration, ...forModel } = item;
+      return { result: { ...forModel, how_to_answer: SHOWN }, events: [{ t: 'good', item }] };
     },
   },
   {
@@ -149,18 +225,21 @@ const specs: ToolSpec[] = [
     },
   },
   {
-    label: 'Открываю чертёжный лист',
+    label: 'Открываю лист изделия',
     definition: {
-      name: 'open_tower_sheet',
+      name: 'open_product_sheet',
       description:
-        'Открывает на сайте чертёжный лист опоры: чертёж с размерами и таблица характеристик на весь экран. Вызывай, когда пользователь просит открыть, показать чертёж или перейти к конкретной опоре.',
-      input_schema: object({ mark: { type: 'string', description: 'Марка опоры.' } }),
+        'Открывает на сайте лист изделия на весь экран: чертёж или изображение и таблицу характеристик. Работает для опор ЛЭП и для любых изделий каталога. Вызывай, когда пользователь просит открыть, показать чертёж или перейти к конкретному изделию.',
+      input_schema: object({ mark: { type: 'string', description: 'Марка изделия.' } }),
     },
     run(input) {
-      const ref = str(input.mark, 40);
+      const ref = str(input.mark, 80);
       const t = ref ? resolveTower(ref) : null;
-      if (!t) return fail('Такой марки нет в каталоге — лист не открыт.', { similar: ref ? suggest(ref) : [] });
-      return { result: { status: UI_NOTE, opening: t.mark }, events: [{ t: 'action', action: { kind: 'open_tower', slug: t.slug, mark: t.mark } }] };
+      if (t) return { result: { status: UI_NOTE, opening: t.mark }, events: [{ t: 'action', action: { kind: 'open_tower', slug: t.slug, mark: t.mark } }] };
+      const r = resolveRef(ref);
+      if ('error' in r) return { ...r.error, result: { ...(r.error.result as object), note: 'Лист не открыт.' } };
+      const g = r.good;
+      return { result: { status: UI_NOTE, opening: g.mark }, events: [{ t: 'action', action: { kind: 'open_item', slug: g.slug, mark: g.mark } }] };
     },
   },
   {
@@ -223,40 +302,58 @@ const specs: ToolSpec[] = [
     definition: {
       name: 'prepare_inquiry',
       description:
-        'Показывает пользователю черновик заявки на расчёт: список опор с количеством и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт или коммерческое предложение.',
+        'Показывает пользователю черновик заявки на расчёт: позиции каталога (опоры и любые изделия) с количеством и единицей, и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт, коммерческое предложение или продиктовал список того, что ему нужно. Марки — как их назвал пользователь; если марка неоднозначна, инструмент вернёт варианты — спроси пользователя.',
       input_schema: object({
         items: {
           type: 'array',
-          description: 'Опоры для расчёта. Может быть пустым, если пользователь ещё не выбрал марки.',
-          items: object({ mark: { type: 'string' }, quantity: nullable('integer', { description: 'Количество, шт. Только если пользователь сам назвал число; иначе null. Не подставляй 1.' }) }),
+          description: 'Позиции. Может быть пустым, если пользователь ещё не выбрал изделия.',
+          items: object({
+            mark: { type: 'string', description: 'Марка изделия, как сказал пользователь.' },
+            quantity: nullable('number', { description: 'Количество — только если пользователь сам назвал число; иначе null. Не подставляй 1.' }),
+            unit: nullable('string', { description: 'Единица со слов пользователя: шт, компл, т, кг, м. null — не называлась.' }),
+          }),
         },
-        note: nullable('string', { description: 'Комментарий со слов пользователя: объект, регион, класс ВЛ. Без личных данных.' }),
+        note: nullable('string', { description: 'Комментарий со слов пользователя: объект, регион, класс ВЛ, сроки. Без личных данных.' }),
       }),
     },
     run(input) {
-      if (!Array.isArray(input.items) || input.items.length > 12) return fail('В заявке может быть до 12 позиций.');
+      if (!Array.isArray(input.items) || input.items.length > 60) return fail('В заявке может быть до 60 позиций.');
       const items = [];
       const unknown: string[] = [];
+      const unclear: Record<string, unknown> = {};
       for (const raw of input.items as Record<string, unknown>[]) {
-        const ref = str(raw?.mark, 40);
-        const t = ref ? resolveTower(ref) : null;
-        if (!t) {
-          unknown.push(String(raw?.mark).slice(0, 40));
+        const ref = str(raw?.mark, 80);
+        const r = resolveRef(ref);
+        if ('error' in r) {
+          const res = r.error.result as { candidates?: unknown };
+          if (res.candidates) unclear[String(ref)] = res.candidates;
+          else unknown.push(String(raw?.mark).slice(0, 80));
           continue;
         }
+        const g = r.good;
         const q = raw.quantity;
-        if (!isNullish(q) && (num(q, 1, 100000) === null || !Number.isInteger(q))) return fail(`Некорректное количество для ${t.mark}.`);
-        items.push({ slug: t.slug, mark: t.mark, quantity: (q as number | null) ?? null });
+        const unit = unitOf(raw.unit);
+        // pieces and sets are whole; tonnes, kilograms and metres may be fractional
+        const whole = unit === null || unit === 'шт' || unit === 'компл';
+        if (!isNullish(q) && (num(q, whole ? 1 : 0.001, 1_000_000) === null || (whole && !Number.isInteger(q)))) return fail(`Некорректное количество для ${g.mark}.`);
+        items.push({ slug: g.slug, mark: g.mark, name: g.name, quantity: (q as number | null) ?? null, unit });
       }
-      if (unknown.length) return fail('Этих марок нет в каталоге — черновик не создан.', { unknown, similar: Object.fromEntries(unknown.map(u => [u, suggest(u)])) });
+      if (unknown.length || Object.keys(unclear).length) {
+        return fail('Черновик не создан: часть позиций не найдена или неоднозначна. Спроси пользователя и вызови снова.', {
+          ...(unknown.length ? { not_found: unknown } : {}),
+          ...(Object.keys(unclear).length ? { choose_one: unclear } : {}),
+          found: items.map(i => i.mark),
+        });
+      }
       if (!isNullish(input.note) && typeof input.note !== 'string') return fail('Некорректный комментарий.');
       const note = typeof input.note === 'string' ? input.note.trim().slice(0, 600) || null : null;
-      if (!items.length && !note) return fail('Черновик пуст: нужна хотя бы одна опора или комментарий.');
+      if (!items.length && !note) return fail('Черновик пуст: нужна хотя бы одна позиция или комментарий.');
       return {
         result: {
           status: 'Черновик показан пользователю. В форму он попадёт только после нажатия «Перенести в форму»; заявку отправляет сам пользователь.',
-          items: items.map(({ mark, quantity }) => ({ mark, quantity })),
+          items: items.map(({ mark, quantity, unit }) => ({ mark, quantity, unit })),
           note,
+          how_to_answer: 'Если количество надиктовано голосом — коротко повтори позиции с количеством, чтобы пользователь проверил.',
         },
         events: [{ t: 'inquiry', draft: { items, note } }],
       };

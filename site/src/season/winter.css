@@ -1,10 +1,6 @@
 /* Winter at the foot of the page (src/season/winter.ts) */
-.ftr--winter { position: relative; }
-/* room above the word for the trees and snowmen, so they do not cover the contacts */
-/* in winter the name is a poster across the whole width: capitals in one line, fitted to the width
-   and stretched upward (src/ui/wordmark.ts), a little brighter to hold the garland and the snow */
-.ftr--winter .ftr__word { position: relative; z-index: 1; font-size: 11vw; line-height: 0.74; letter-spacing: -0.04em; font-weight: 700; text-transform: uppercase;
-  color: color-mix(in srgb, var(--paper) 17%, transparent); margin-top: 48px; margin-bottom: 0.06em; transform-origin: 50% 0; }
+/* the name is the poster of src/season/poster.css, a little brighter to hold the garland and the snow */
+.ftr--winter .ftr__word { color: color-mix(in srgb, var(--paper) 17%, transparent); }
 
 .wtr-scene { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .wtr-snow, .wtr-garland { position: absolute; inset: 0; width: 100%; height: 100%; }

@@ -6,6 +6,7 @@
  * Pictures: public/season/winter (3D renders made for the site). With reduced motion the scene
  * stays still: no snow, no following eyes.
  */
+import './poster.css';
 import './winter.css';
 import { reducedMotion } from '../core/env';
 import { fitWordmark } from '../ui/wordmark';
@@ -21,7 +22,7 @@ export function mount(footer: HTMLElement) {
   if (footer.querySelector('.wtr-scene')) return;
   const word = footer.querySelector<HTMLElement>('.ftr__word');
   if (!word) return;
-  footer.classList.add('ftr--winter');
+  footer.classList.add('ftr--poster', 'ftr--winter');
   fitWordmark(word);
 
   const scene = document.createElement('div');

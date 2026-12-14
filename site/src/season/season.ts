@@ -29,6 +29,9 @@ export function seasonNow(search = location.search, now = new Date()): Season | 
 
 const SCENES: Partial<Record<Season, () => Promise<{ mount(footer: HTMLElement): void }>>> = {
   winter: () => import('./winter'),
+  spring: () => import('./spring'),
+  summer: () => import('./summer'),
+  autumn: () => import('./autumn'),
 };
 
 export function initSeason() {

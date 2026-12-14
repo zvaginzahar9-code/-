@@ -1,0 +1,7 @@
+/* The name at the foot of the page in a seasonal scene: a poster across the whole width, capitals
+   in one line, fitted to the width and stretched upward (src/ui/wordmark.ts) */
+.ftr--poster { position: relative; }
+/* the name is a picture to play with: quick clicks on the scene must not select it */
+.ftr--poster .ftr__word, .ftr--poster [class$="-scene"] { user-select: none; -webkit-user-select: none; }
+.ftr--poster .ftr__word { position: relative; z-index: 1; font-size: 11vw; line-height: 0.74; letter-spacing: -0.04em; font-weight: 700; text-transform: uppercase;
+  color: color-mix(in srgb, var(--paper) 15%, transparent); margin-top: 48px; margin-bottom: 0.06em; transform-origin: 50% 0; }

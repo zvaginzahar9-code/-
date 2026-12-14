@@ -1,0 +1,13 @@
+/* Summer at the foot of the page (src/season/summer.ts) */
+/* the letters hold the sea: under it they are only an outline */
+.ftr--summer .ftr__word { color: color-mix(in srgb, var(--paper) 10%, transparent); font-weight: 900; letter-spacing: -0.02em; }
+/* room under the name for the beach */
+.ftr--summer { padding-bottom: clamp(18px, 2.4vw, 46px); }
+.ftr--summer.is-over-crab { cursor: grab; }
+.ftr--summer.is-over-castle { cursor: pointer; }
+.ftr--summer.is-holding { cursor: grabbing; }
+
+.smr-scene { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.smr-sea, .smr-beach { position: absolute; inset: 0; width: 100%; height: 100%; }
+.smr-sea { clip-path: url(#smr-letters); }
+.smr-clip { position: absolute; width: 0; height: 0; }

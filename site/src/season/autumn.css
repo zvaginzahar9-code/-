@@ -1,0 +1,13 @@
+/* Autumn at the foot of the page (src/season/autumn.ts) */
+/* the footer grows for the tree: the room goes above the name, under the contacts */
+.ftr--autumn .ftr__word { margin-top: calc(48px + var(--atm-room, 0px)); }
+.ftr--autumn .ftr__col { position: relative; z-index: 3; text-shadow: 0 1px 2px var(--graphite), 0 0 12px var(--graphite); }
+.ftr--autumn.is-over-tree { cursor: pointer; }
+.ftr--autumn.is-raking { cursor: grabbing; }
+
+.atm-scene { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.atm-tree { position: absolute; display: block; max-width: none; object-fit: fill; transform-origin: 92% 100%; }
+.atm-tree.is-shake { animation: atm-shake 0.7s ease-out; }
+@keyframes atm-shake { 0%, 100% { rotate: 0deg; } 15% { rotate: -1.4deg; } 35% { rotate: 1.1deg; } 55% { rotate: -0.7deg; } 75% { rotate: 0.35deg; } }
+.atm-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) { .atm-tree.is-shake { animation: none; } }

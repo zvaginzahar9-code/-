@@ -189,6 +189,27 @@ export function initItems() {
   initItemSheet();
 }
 
+/**
+ * Opens the section on a category tab and, if given, one series — through the section's own
+ * controls, as if the visitor had clicked them (used by the assistant). A search typed in the
+ * section is cleared first: it would hide the tabs. True when the section shows what was asked.
+ */
+export async function showItems(cat: string, group: string | null): Promise<boolean> {
+  const root = $('[data-items]');
+  const c = categories.find(x => x.id === cat);
+  if (!root || !c || (group !== null && !c.groups.some(g => g.id === group))) return false;
+  const search = $<HTMLInputElement>('[data-items-search]', root)!;
+  if (search.value) {
+    search.value = '';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 220)); // the search is applied after a 160 ms pause
+  }
+  $<HTMLButtonElement>(`[data-items-tabs] [data-cat="${c.id}"]`, root)?.click();
+  // the series buttons are drawn anew for the tab: look them up after the click
+  $<HTMLButtonElement>(`[data-items-groups] [data-group="${group ?? ''}"]`, root)?.click();
+  return state.cat === c.id && state.group === (group ?? '') && !state.q;
+}
+
 /* ───────────── product sheet ───────────── */
 
 const el = () => $('[data-isheet]')!;

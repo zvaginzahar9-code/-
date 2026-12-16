@@ -126,6 +126,7 @@ function nativeMessages(body: Anthropic.MessageStreamParams): OllamaMessage[] {
 const ROUTER_PROMPT = `Ты — диспетчер ассистента на сайте завода стальных опор ЛЭП. Твоя единственная задача — выбрать следующий шаг. Отвечай одним JSON-объектом.
 
 Шаги:
+- find_products — найти любое изделие по марке или названию, в том числе продиктованной («траверса тм пятьдесят шесть»).
 - search_catalog — найти или подобрать опоры (по классу напряжения, марке, высоте, массе).
 - get_product_details — показать характеристики одной опоры.
 - compare_towers — сравнить 2–3 опоры в чате.
@@ -134,7 +135,9 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 - filter_catalog — показать в каталоге на странице группу опор (класс напряжения, вид «таблица» или «линейка»).
 - open_comparison — открыть сравнение на странице.
 - prepare_inquiry — подготовить черновик заявки на расчёт.
-- answer — ничего не вызывать и ответить текстом: вопрос о компании, благодарность, уточнение, либо все нужные данные уже получены.
+- browse_catalog — что есть в разделе или серии каталога и открыть его на странице: «покажите траверсы ТМ», «что есть для подстанции». Аргументы: section — код раздела или серии из описания инструмента (например portals, hardware-1, lineup-110), show_on_page — true.
+- search_site — найти ответ в тексте сайта и показать это место на странице: о компании, производстве, оборудовании, цинковании, сроках, сертификатах, доставке, опыте, адресе, контактах. Аргументы: query — ключевые слова по-русски, show_on_page — true.
+- answer — ничего не вызывать и ответить текстом: благодарность, уточнение, либо все нужные данные уже получены.
 
 Правила:
 1. Любой вопрос об опорах, их характеристиках или подборе требует инструмента. Не выбирай answer, если данных из каталога для ответа ещё нет.
@@ -146,6 +149,10 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 Примеры:
 Пользователь: Найди опоры для ЛЭП 110 кВ
 {"tool":"search_catalog","arguments":{"query":null,"voltage_kv":110,"height_min_m":null,"height_max_m":null,"mass_max_kg":null,"sort":null,"limit":null}}
+Пользователь: Покажите траверсы ТМ
+{"tool":"browse_catalog","arguments":{"section":"hardware-1","show_on_page":true}}
+Пользователь: Где вы находитесь?
+{"tool":"search_site","arguments":{"query":"адрес","show_on_page":true}}
 Пользователь: Сравни П110-2 и У110-2
 {"tool":"compare_towers","arguments":{"marks":["П110-2","У110-2"]}}
 Пользователь: Покажи характеристики У110-1
@@ -420,7 +427,8 @@ export function createOllamaClient(o: OllamaOptions): ModelClient {
             }, options?.timeout ?? 120_000);
             const onAbort = () => timeout.abort();
             options?.signal?.addEventListener('abort', onAbort, { once: true });
-            const tools = customTools(body.tools);
+            // tool_choice none: the model answers with what it has, no tools are offered
+            const tools = body.tool_choice?.type === 'none' ? [] : customTools(body.tools);
             const known = new Set(tools.map(t => t.name));
             const timings: RequestTiming[] = [];
             const common = { model: body.model, stream: true, keep_alive: o.keepAlive, options: { temperature: 0.2, num_ctx: o.numCtx, num_predict: MAX_OUTPUT_TOKENS } };

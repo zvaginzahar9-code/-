@@ -3,6 +3,8 @@ import { SECTIONS, VOLTAGES, type SectionId, type ServerEvent } from '../src/ass
 import { compareTowers, resolveTower, searchCatalog, suggest, toDetails, type SearchInput } from './catalog.ts';
 import { findGoods, isAmbiguous, resolveGood, toGoodCard, toGoodDetails, type Good } from './products.ts';
 import { normalizeSpoken } from './speech-norm.ts';
+import { searchSite } from './site.ts';
+import { browse, catalogContents } from './browse.ts';
 
 /**
  * The assistant's tools. Each one is read-only against the catalogue or produces a
@@ -257,6 +259,61 @@ const specs: ToolSpec[] = [
     },
   },
   {
+    label: 'Открываю раздел каталога',
+    definition: {
+      name: 'browse_catalog',
+      description:
+        `Оглавление каталога: что есть в разделе или серии. Отвечая про ассортимент, всегда вызывай этот инструмент, даже если ответ виден в перечне ниже: только вызов с show_on_page: true открывает раздел у пользователя на странице. Возвращает число позиций, примеры марок, список марок серии с массой и высотой. Вызывай, когда спрашивают, что у вас есть, какой ассортимент, какие изделия бывают для чего-то («что есть для подстанции», «какие траверсы есть», «покажите молниеотводы»), — и когда просят открыть раздел каталога. С show_on_page: true страница сама открывает этот раздел на нужной вкладке и серии, пользователю не нужно искать. Для конкретной марки — find_products, для подбора опор по высоте и массе — search_catalog.\nКоды разделов и серий (в скобках — число позиций):\n${catalogContents}`,
+      input_schema: object({
+        section: nullable('string', { description: 'Код раздела или серии из списка: «portals», «hardware-1», «lineup-110». null — всё оглавление.' }),
+        show_on_page: { type: 'boolean', description: 'true — открыть этот раздел на странице; false — только прочитать.' },
+      }),
+    },
+    run(input) {
+      if (!isNullish(input.section) && typeof input.section !== 'string') return fail('Нужен код раздела или серии.');
+      const ref = typeof input.section === 'string' && input.section.trim() ? input.section.trim().slice(0, 80) : null;
+      const found = browse(ref);
+      if (!found) return fail('Такого раздела или серии в каталоге нет. Возьми код из списка в описании инструмента.', { asked: ref });
+      const show = input.show_on_page === true;
+      return {
+        result: { ...found.result, ...(show ? { status: UI_NOTE } : {}), how_to_answer: 'Ответь коротко: что есть в разделе, 2–4 примера марок. Не перечисляй всё — полный список открыт на странице или его можно открыть.' },
+        events: show ? [{ t: 'action', action: found.action }] : [],
+      };
+    },
+  },
+  {
+    label: 'Ищу на сайте',
+    definition: {
+      name: 'search_site',
+      description:
+        'Ищет по тексту страниц сайта: о компании, партнёрах-основателях, производстве и оборудовании, цинковании, продукции и услугах (КМД, техподдержка, доставка), преимуществах (сроки, качество, сертификаты, цена), опыте по ВЛ, заявке, контактах и реквизитах. Возвращает найденные фрагменты текста с разделом. Если show_on_page — true, страница прокручивается к лучшему фрагменту и подсвечивает его, чтобы пользователь сам увидел ответ на сайте. Для изделий и марок не используй — для них find_products.',
+      input_schema: object({
+        query: { type: 'string', description: 'Ключевые слова по-русски, даже если пользователь пишет на другом языке: «горячее цинкование ГОСТ», «адрес», «оборудование резка», «сертификаты».' },
+        show_on_page: { type: 'boolean', description: 'true — показать найденное место на странице; false — только прочитать текст.' },
+      }),
+    },
+    run(input) {
+      const query = str(input.query, 200);
+      if (!query) return fail('Нужны ключевые слова для поиска по сайту.');
+      const hits = searchSite(query, 4);
+      if (!hits.length) {
+        return { result: { found: 0, hint: 'На сайте об этом не сказано. Скажи пользователю, что этих сведений на сайте нет, и предложи позвонить или оставить заявку на расчёт.' } };
+      }
+      const [best] = hits;
+      const show = input.show_on_page === true;
+      return {
+        result: {
+          found: hits.length,
+          parts: hits.map(h => ({ section: h.part.section, heading: h.part.heading, text: h.part.text })),
+          ...(show ? { shown_on_page: best.inText ? `${best.part.section}: ${best.part.heading}` : best.part.section, status: UI_NOTE } : {}),
+          how_to_answer: 'Отвечай только по найденному тексту, коротко, своими словами. Если в тексте ответа на вопрос нет — так и скажи.',
+        },
+        // a block that holds the query's words is marked itself; a match by its section shows the section
+        events: show ? [{ t: 'action', action: { kind: 'spot', anchor: best.part.anchor, sel: best.inText ? best.part.sel : null, n: best.inText ? best.part.n : 0, label: best.inText ? best.part.heading : best.part.section } }] : [],
+      };
+    },
+  },
+  {
     label: 'Настраиваю каталог',
     definition: {
       name: 'filter_catalog',
@@ -302,7 +359,7 @@ const specs: ToolSpec[] = [
     definition: {
       name: 'prepare_inquiry',
       description:
-        'Показывает пользователю черновик заявки на расчёт: позиции каталога (опоры и любые изделия) с количеством и единицей, и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт, коммерческое предложение или продиктовал список того, что ему нужно. Марки — как их назвал пользователь; если марка неоднозначна, инструмент вернёт варианты — спроси пользователя.',
+        'Показывает пользователю черновик заявки на расчёт: позиции каталога (опоры и любые изделия) с количеством и единицей, и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт, коммерческое предложение или назвал, что ему нужно, с количеством. Список передавай целиком одним вызовом, без предварительного find_products: инструмент сам найдёт марки. Марки — как их назвал пользователь. Ясные позиции сразу попадут в черновик; неоднозначные и ненайденные инструмент вернёт с вариантами — спроси про них.',
       input_schema: object({
         items: {
           type: 'array',
@@ -321,6 +378,9 @@ const specs: ToolSpec[] = [
       const items = [];
       const unknown: string[] = [];
       const unclear: Record<string, unknown> = {};
+      /** the positions left out, with what the visitor said of them: they go to the draft's comment */
+      const left: { mark: string; qty: string; why: 'choose' | 'missing' }[] = [];
+      const qtyText = (q: unknown, u: unknown) => (typeof q === 'number' && Number.isFinite(q) ? ` — ${q} ${unitOf(u) ?? 'шт'}` : '');
       for (const raw of input.items as Record<string, unknown>[]) {
         const ref = str(raw?.mark, 80);
         const r = resolveRef(ref);
@@ -328,6 +388,7 @@ const specs: ToolSpec[] = [
           const res = r.error.result as { candidates?: unknown };
           if (res.candidates) unclear[String(ref)] = res.candidates;
           else unknown.push(String(raw?.mark).slice(0, 80));
+          left.push({ mark: String(ref ?? raw?.mark ?? '').slice(0, 80), qty: qtyText(raw?.quantity, raw?.unit), why: res.candidates ? 'choose' : 'missing' });
           continue;
         }
         const g = r.good;
@@ -338,22 +399,33 @@ const specs: ToolSpec[] = [
         if (!isNullish(q) && (num(q, whole ? 1 : 0.001, 1_000_000) === null || (whole && !Number.isInteger(q)))) return fail(`Некорректное количество для ${g.mark}.`);
         items.push({ slug: g.slug, mark: g.mark, name: g.name, quantity: (q as number | null) ?? null, unit });
       }
-      if (unknown.length || Object.keys(unclear).length) {
-        return fail('Черновик не создан: часть позиций не найдена или неоднозначна. Спроси пользователя и вызови снова.', {
-          ...(unknown.length ? { not_found: unknown } : {}),
-          ...(Object.keys(unclear).length ? { choose_one: unclear } : {}),
-          found: items.map(i => i.mark),
-        });
-      }
+      const pending = {
+        ...(unknown.length ? { not_found: unknown } : {}),
+        ...(Object.keys(unclear).length ? { choose_one: unclear } : {}),
+      };
+      // nothing certain to put in a draft: ask first
+      if (left.length && !items.length) return fail('Черновик не создан: позиции не найдены или неоднозначны. Спроси пользователя и вызови снова.', pending);
       if (!isNullish(input.note) && typeof input.note !== 'string') return fail('Некорректный комментарий.');
-      const note = typeof input.note === 'string' ? input.note.trim().slice(0, 600) || null : null;
+      const said = typeof input.note === 'string' ? input.note.trim().slice(0, 600) || null : null;
+      // the positions still open stay in the draft as a line of its comment, so none is lost if the
+      // visitor moves the draft into the form before answering
+      const open = [
+        left.some(l => l.why === 'choose') ? `Уточнить исполнение: ${left.filter(l => l.why === 'choose').map(l => `${l.mark}${l.qty}`).join('; ')}.` : '',
+        left.some(l => l.why === 'missing') ? `Нет в каталоге сайта: ${left.filter(l => l.why === 'missing').map(l => `${l.mark}${l.qty}`).join('; ')}.` : '',
+      ].filter(Boolean).join(' ');
+      const note = [said, open].filter(Boolean).join('\n') || null;
       if (!items.length && !note) return fail('Черновик пуст: нужна хотя бы одна позиция или комментарий.');
       return {
         result: {
           status: 'Черновик показан пользователю. В форму он попадёт только после нажатия «Перенести в форму»; заявку отправляет сам пользователь.',
           items: items.map(({ mark, quantity, unit }) => ({ mark, quantity, unit })),
           note,
-          how_to_answer: 'Если количество надиктовано голосом — коротко повтори позиции с количеством, чтобы пользователь проверил.',
+          ...(left.length
+            ? {
+                ...pending,
+                how_to_answer: 'Черновик показан с найденными позициями; неясные записаны в его комментарий. Коротко спроси про каждую неясную позицию (назови варианты). Когда пользователь ответит — вызови prepare_inquiry снова со всеми позициями.',
+              }
+            : { how_to_answer: 'Если количество надиктовано голосом — коротко повтори позиции с количеством, чтобы пользователь проверил.' }),
         },
         events: [{ t: 'inquiry', draft: { items, note } }],
       };
@@ -365,6 +437,25 @@ const byName = new Map(specs.map(s => [s.definition.name, s]));
 
 export const toolDefinitions: Anthropic.Tool[] = specs.map(s => s.definition);
 export const toolLabel = (name: string) => byName.get(name)?.label ?? 'Обрабатываю запрос';
+
+/** The longest message still read as "naming a product" for the instant answer; longer ones are lists or questions. */
+const INSTANT_MAX_CHARS = 160;
+
+/**
+ * The instant answer: when the visitor's message names a catalogue mark, the server finds it
+ * before the model is asked, so the cards appear at once instead of after the model's first round.
+ * Only sure matches qualify — the exact mark or a whole named family. A near spelling or a match by
+ * words is left to the model, which may ask what was meant.
+ */
+export function instantGoods(text: string): { input: Record<string, unknown>; outcome: ToolOutcome } | null {
+  const query = text.trim();
+  if (!query || query.length > INSTANT_MAX_CHARS) return null;
+  const input = { query, kind: null, limit: null };
+  const outcome = runTool('find_products', input);
+  const items = (outcome.result as { items?: { match: string }[] } | null)?.items;
+  if (outcome.isError || !items?.length || !items.every(i => i.match === 'exact' || i.match === 'family')) return null;
+  return { input, outcome };
+}
 
 /** Runs one tool call. Never throws: failures come back as an error result for the model. */
 export function runTool(name: string, input: unknown): ToolOutcome {

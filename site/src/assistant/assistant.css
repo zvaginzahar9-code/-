@@ -74,6 +74,12 @@
 .msg--u { align-items: flex-end; }
 .msg--u p { max-width: 86%; background: var(--graphite); color: var(--paper); padding: 9px 14px 10px; white-space: pre-wrap; overflow-wrap: anywhere; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%); }
 .msg--u, .msg__block, .msg__error { animation: asst-in 240ms var(--ease-out) both; }
+/* words being said, before they are transcribed and sent: lighter, with what is happening under them */
+.msg--heard p:first-child { background: color-mix(in srgb, var(--graphite) 62%, transparent); }
+.msg--heard p.msg__heard { max-width: none; background: none; color: var(--muted, currentColor); opacity: .7; padding: 2px 2px 0; clip-path: none; font-size: 12px; }
+.msg--heard p.msg__heard::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--signal); vertical-align: middle; animation: asst-heard 1s ease-in-out infinite; }
+@keyframes asst-heard { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .msg--heard p.msg__heard::after { animation: none; } }
 @keyframes asst-in { from { opacity: 0; transform: translateY(6px); } }
 .msg__text { overflow-wrap: anywhere; }
 .msg__text > * + * { margin-top: 8px; }
@@ -312,3 +318,21 @@
 .asst .form__hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 @media (max-width: 420px) { .letter__send { grid-template-columns: 1fr; } }
 .asst.is-drop .asst__log { outline: 2px dashed var(--graphite); outline-offset: -8px; }
+
+/* a place in the page's text the assistant points at (search_site → spot): a signal frame that holds, then fades.
+   The tint is an inset shadow, painted over the element's own background (the dark footer stays dark) and under its text. */
+.asst-spot {
+  outline: 2px solid var(--signal);
+  outline-offset: 8px;
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--signal) 14%, transparent);
+  animation: asst-spot 3.2s cubic-bezier(.2, .7, .3, 1) forwards;
+}
+@keyframes asst-spot {
+  0% { outline-offset: 18px; outline-color: transparent; }
+  12% { outline-offset: 8px; outline-color: var(--signal); }
+  70% { outline-color: var(--signal); box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--signal) 14%, transparent); }
+  100% { outline-color: transparent; box-shadow: inset 0 0 0 100vmax transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .asst-spot { animation: none; }
+}

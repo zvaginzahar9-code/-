@@ -57,6 +57,12 @@ describe('OpenAI (Responses API)', () => {
   });
 });
 
+/** a Russian message gets no language note: only, at most, the site's note about the product it already found */
+function expectRussianOnly(content: string, said: string) {
+  expect(content.endsWith(said)).toBe(true);
+  expect(content).not.toMatch(/\[Interface: the visitor|\[Интерфейс: келуші/);
+}
+
 describe('answer language', () => {
   it('tells the model the language of the last message, not of earlier ones', async () => {
     let body: { input: { role: string; content: string }[] } = { input: [] };
@@ -73,7 +79,7 @@ describe('answer language', () => {
     expect(body.input[2].content).toMatch(/^\[Interface: the visitor writes in English/);
     expect(body.input[0].content).toBe('Do you make cross-arms?');
     await runTurn({ client: createOpenAIClient({ apiKey: 'k', fetch }), model: 'm', effort: 'low', history: [{ role: 'user', content: 'Нужна траверса ТМ-56' }], emit: () => {} });
-    expect(body.input[0].content).toBe('Нужна траверса ТМ-56');
+    expectRussianOnly(body.input[0].content, 'Нужна траверса ТМ-56');
   });
 
   it('answers a message without words of its own in the language of the page', async () => {
@@ -89,6 +95,6 @@ describe('answer language', () => {
     expect(body.input[0].content).toMatch(/^\[Интерфейс: келуші қазақша/);
     // the visitor's own words win over the page
     await run('Нужна траверса ТМ-56', 'en');
-    expect(body.input[0].content).toBe('Нужна траверса ТМ-56');
+    expectRussianOnly(body.input[0].content, 'Нужна траверса ТМ-56');
   });
 });

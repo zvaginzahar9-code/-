@@ -61,7 +61,7 @@ const USER_MESSAGES = {
 	rate_limited: "Слишком много запросов подряд. Подождите минуту и повторите.",
 	bad_request: "Не удалось обработать сообщение. Сократите его и попробуйте ещё раз.",
 	provider: "Языковая модель сейчас недоступна. Попробуйте ещё раз чуть позже.",
-	unavailable: "Языковая модель не отвечает. Если это локальный запуск — проверьте, что Ollama запущен, и повторите.",
+	unavailable: "Языковая модель не отвечает. Попробуйте ещё раз чуть позже.",
 	timeout: "Ответ занял слишком много времени. Попробуйте повторить запрос.",
 	forbidden: "Запрос отклонён."
 };
@@ -38365,7 +38365,7 @@ function isAmbiguous(matches) {
 	/** the lineup tower and the same tower listed again among «Изделия» are one product, not a choice */
 	const sameTower = (x, y) => x.good.mark === y.good.mark && (x.good.kind === "tower" || y.good.kind === "tower");
 	if (b && b.score >= a.score - .03 && !sameTower(a, b)) return true;
-	return matches.some((m) => m.kind === "family" && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r));
+	return matches.some((m) => m.kind === "family" && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r) && m.good.runs.slice(a.good.runs.length).some(isDigits));
 }
 createRateLimiter(40, 6e4);
 createRateLimiter(600, 36e5);

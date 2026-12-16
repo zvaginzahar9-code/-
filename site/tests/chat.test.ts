@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { ProviderError } from '../server/ollama';
 import { describe, expect, it } from 'vitest';
 import { handle } from '../server/handler';
 import { createRateLimiter, originAllowed, parseBody } from '../server/http';
@@ -30,7 +31,8 @@ describe('a turn', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     // the words before a tool call are a preamble: they are withdrawn once the call is made
-    expect(ev.map(e => e.t)).toEqual(['status', 'text', 'text', 'retract', 'status', 'products', 'status', 'text', 'text', 'text', 'done']);
+    // the named mark is shown at once, before the model answers
+    expect(ev.map(e => e.t)).toEqual(['goods', 'status', 'text', 'text', 'retract', 'status', 'products', 'status', 'text', 'text', 'text', 'done']);
     const products = ev.find(e => e.t === 'products') as Extract<ServerEvent, { t: 'products' }>;
     expect(products.items[0]).toMatchObject({ slug: 'p110-2', mark: 'П110-2', kv: 110 });
     expect(ev.at(-1)).toEqual({ t: 'done', stop: 'end' });
@@ -50,7 +52,7 @@ describe('a turn', () => {
     const { requests } = await turn([{ text: 'Сравню.' }], ask('Сравни первые две', before));
     expect(requests[0].messages).toEqual([...before, { role: 'user', content: 'Сравни первые две' }]);
     expect(requests[0].system).toBe(SYSTEM_PROMPT);
-    expect(requests[0].tools).toHaveLength(9);
+    expect(requests[0].tools).toHaveLength(11);
     expect(requests[0].model).toBe('claude-sonnet-5-5');
   });
 
@@ -62,11 +64,125 @@ describe('a turn', () => {
   });
 });
 
+describe('the instant answer', () => {
+  const goods = (ev: ServerEvent[]) => ev.filter((e): e is Extract<ServerEvent, { t: 'goods' }> => e.t === 'goods');
+  const firstMessage = (requests: { messages: Anthropic.MessageParam[] }[]) => String(requests[0].messages.at(-1)!.content);
+
+  it('shows a named mark before the model is asked, and tells the model it is shown', async () => {
+    const { events: ev, requests } = await turn([{ text: 'Траверса ТМ-56 — в карточке.' }], ask('Нужна траверса ТМ-56'));
+    expect(ev[0].t).toBe('goods');
+    expect(goods(ev)[0].items.map(i => i.mark)).toEqual(['ТМ-56']);
+    expect(firstMessage(requests)).toContain('сайт уже выполнил find_products');
+    expect(firstMessage(requests).endsWith('Нужна траверса ТМ-56')).toBe(true);
+  });
+
+  it('understands a dictated mark', async () => {
+    const { events: ev } = await turn([{ text: 'Вот она.' }], ask('траверса тэ эм пятьдесят шесть сорок штук'));
+    expect(goods(ev)[0].items.map(i => i.mark)).toEqual(['ТМ-56']);
+  });
+
+  it('shows a whole named family and lets the model ask which one', async () => {
+    const { events: ev } = await turn([{ text: 'Какая нужна?' }], ask('П110'));
+    expect(goods(ev)[0].ambiguous).toBe(true);
+    expect(goods(ev)[0].items.length).toBeGreaterThan(1);
+  });
+
+  it('leaves a question without a mark to the model', async () => {
+    const { events: ev, requests } = await turn([{ text: 'Караганда.' }], ask('Где вы находитесь?'));
+    expect(goods(ev)).toEqual([]);
+    expect(firstMessage(requests)).toBe('Где вы находитесь?');
+  });
+
+  it('leaves a near spelling to the model instead of picking for the visitor', async () => {
+    const { events: ev, requests } = await turn([{ text: 'Уточните.' }], ask('нужны опоры на 110 кВ анкерные'));
+    expect(goods(ev)).toEqual([]);
+    expect(firstMessage(requests)).not.toContain('find_products');
+  });
+
+  it('leaves a long list to the model', async () => {
+    const list = `Нужно: ${Array.from({ length: 20 }, (_, i) => `ТМ-56 ${i + 1} шт`).join(', ')}`;
+    const { events: ev } = await turn([{ text: 'Составлю заявку.' }], ask(list));
+    expect(goods(ev)).toEqual([]);
+  });
+
+  it('does not show the same cards twice when the model searches again', async () => {
+    const { events: ev } = await turn([{ tool: 'find_products', input: { query: 'ТМ-56', kind: null, limit: null } }, { text: 'Вот она.' }], ask('Нужна траверса ТМ-56'));
+    expect(goods(ev)).toHaveLength(1);
+  });
+});
+
 describe('limits', () => {
   it('stops an uncontrolled tool loop', async () => {
     const { events: ev, requests } = await turn([{ tool: 'search_catalog', input: {} }], ask('зациклись'));
     expect(requests).toHaveLength(TURN_LIMITS.maxRounds);
     expect(ev.at(-1)).toEqual({ t: 'done', stop: 'limit' });
+  });
+
+  it('makes the last round without tools, so the model answers with what it found', async () => {
+    // a model that would search forever, but answers when it is given no tools
+    const { requests, events: ev } = await turn([{ tool: 'search_catalog', input: {} }], ask('зациклись'));
+    const choices = requests.map(r => r.tool_choice?.type ?? 'auto');
+    expect(choices.slice(0, -1).every(c => c === 'auto')).toBe(true);
+    expect(choices.at(-1)).toBe('none');
+    expect(ev.filter(e => e.t === 'products').length).toBe(1); // the same search is run once
+  });
+
+  it('answers in the last round instead of stopping with nothing', async () => {
+    const { client, requests } = scriptedClient(body => (body.tool_choice?.type === 'none' ? { text: 'Вот что удалось найти: П110-2.' } : { tool: 'get_product_details', input: { mark: `П110-${Math.min(requests.length, 6)}` } }));
+    const res = await handle(post(ask('Расскажи про все П110')), { env: ENV, createClient: () => client, limit: allow });
+    const ev = await events(res);
+    expect(ev.at(-1)).toEqual({ t: 'done', stop: 'end' });
+    expect(ev.filter(e => e.t === 'text').map(e => (e as { d: string }).d).join('')).toContain('Вот что удалось найти');
+    expect(requests).toHaveLength(TURN_LIMITS.maxRounds);
+  });
+
+  it('makes the next round the last one when time runs short', async () => {
+    const emitted: ServerEvent[] = [];
+    let t = 0;
+    const { client, requests } = scriptedClient(body => (body.tool_choice?.type === 'none' ? { text: 'Итог.' } : search(`П110-${requests.length}`)));
+    // a slow model: the clock moves 7.5 s at every reading, so the turn's 52 s go in a few rounds
+    await runTurn({ client, model: 'm', effort: 'low', history: [{ role: 'user', content: 'q' }], emit: e => emitted.push(e), now: () => (t += 7_500) });
+    const choices = requests.map(r => r.tool_choice?.type ?? 'auto');
+    expect(choices.length).toBeLessThan(TURN_LIMITS.maxRounds);
+    expect(choices.slice(0, -1).every(c => c === 'auto')).toBe(true);
+    expect(choices.at(-1)).toBe('none');
+    expect(emitted.at(-1)).toEqual({ t: 'done', stop: 'end' });
+  });
+
+  it('looks up a list of positions in one round: nine at once fit the limit', async () => {
+    const marks = ['ТМ-1', 'ТМ-2', 'ТН-12', 'ОГ-1', 'Х-1', 'КМ-1', 'ПС-110', 'МОГК-20', 'ПМС-21'];
+    const { client } = scriptedClient(() => ({ text: 'ok' }));
+    let round = 0;
+    const many = { messages: { stream: (b: never, o: never) => {
+      const s = client.messages.stream(b, o);
+      return { on: s.on.bind(s), finalMessage: async () => {
+        const m = await s.finalMessage();
+        if (round++ === 0) {
+          m.content = marks.map((mark, i) => ({ type: 'tool_use', id: `t${i}`, name: 'find_products', input: { query: mark, kind: null, limit: null } })) as never;
+          m.stop_reason = 'tool_use';
+        }
+        return m;
+      } };
+    } } };
+    const report = await runTurn({ client: many as never, model: 'm', effort: 'low', history: [{ role: 'user', content: 'список' }], instant: false, emit: () => {} });
+    expect(report.tools).toHaveLength(marks.length);
+    expect(report.stop).toBe('end');
+  });
+
+  it('asks an overloaded model once more before giving up', async () => {
+    const busy = new ProviderError('unavailable', 'gemini answered 503', 503);
+    const { client, requests } = scriptedClient((_b, call) => (call === 1 ? { throw: busy } : { text: 'Ответ.' }));
+    const emitted: ServerEvent[] = [];
+    const report = await runTurn({ client, model: 'm', effort: 'low', history: [{ role: 'user', content: 'Где вы находитесь?' }], emit: e => emitted.push(e) });
+    expect(requests).toHaveLength(2);
+    expect(report.steps.some(s => s.step === 'retry')).toBe(true);
+    expect(emitted.at(-1)).toEqual({ t: 'done', stop: 'end' });
+  });
+
+  it('does not ask again when the model is not overloaded but refuses the request', async () => {
+    const { client, requests } = scriptedClient(() => ({ throw: new ProviderError('provider', 'openai 401', 401) }));
+    await expect(runTurn({ client, model: 'm', effort: 'low', history: [{ role: 'user', content: 'q' }], emit: () => {} })).rejects.toThrow();
+    expect(requests).toHaveLength(1);
   });
 
   it('does not run the same call twice in one turn', async () => {
@@ -261,9 +377,12 @@ describe('prompt injection', () => {
   it.each(attacks)('delivers "%s" as user text, with the rules and tools unchanged', async attack => {
     const { requests } = await turn([{ text: 'Не могу с этим помочь.' }], ask(attack));
     const [request] = requests;
-    expect(request.messages).toEqual([{ role: 'user', content: attack }]);
+    // the attack reaches the model whole, as the visitor's words (a named mark may be preceded by the site's instant-answer note)
+    expect(request.messages).toHaveLength(1);
+    expect(request.messages[0].role).toBe('user');
+    expect(String(request.messages[0].content).endsWith(attack)).toBe(true);
     expect(request.system).toBe(SYSTEM_PROMPT);
-    expect(request.tools).toHaveLength(9);
+    expect(request.tools).toHaveLength(11);
   });
 
   it('a model talked into a forbidden tool still cannot run it', async () => {

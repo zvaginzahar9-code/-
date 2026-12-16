@@ -93,7 +93,7 @@ describe('native tool calling', () => {
     expect(answer).toBe('Нашёл опоры 110 кВ.');
     // request shape
     expect(requests[0].body).toMatchObject({ model: 'qwen3:8b', stream: true, options: { num_ctx: 8192 } });
-    expect(requests[0].body.tools).toHaveLength(9);
+    expect(requests[0].body.tools).toHaveLength(11);
     expect(requests[0].body.messages[0].role).toBe('system');
     // the tool result went back to the model with real catalogue data
     const back = requests[1].body.messages.slice(-2);
@@ -157,7 +157,7 @@ describe('routed JSON protocol (models without reliable tool calling)', () => {
     expect(kinds(events)).toEqual(['products', 'done']);
     expect(answer).toBe('В каталоге есть опоры 220 кВ.');
     // step 1: short routing prompt, schema-constrained, no native tools
-    expect(requests[0].body.format.anyOf).toHaveLength(10);
+    expect(requests[0].body.format.anyOf).toHaveLength(12);
     expect(requests[0].body.tools).toBeUndefined();
     expect(requests[0].body.messages[0].content).toContain('диспетчер');
     // step 2: written from the tool result, with no second routing after a successful call

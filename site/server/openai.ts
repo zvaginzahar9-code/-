@@ -62,14 +62,15 @@ export function createOpenAIClient(o: OpenAIOptions): ModelClient {
             const onAbort = () => timeout.abort();
             options?.signal?.addEventListener('abort', onAbort, { once: true });
             const cancelled = () => options?.signal?.aborted === true;
-            const tools = (body.tools ?? []).filter((t): t is Tool => 'input_schema' in t);
+            // tool_choice none: the model answers with what it has, no tools are offered
+            const tools = body.tool_choice?.type === 'none' ? [] : (body.tools ?? []).filter((t): t is Tool => 'input_schema' in t);
 
             const last = body.messages[body.messages.length - 1];
             const results = typeof last.content === 'string' ? [] : last.content.filter((b): b is Anthropic.ToolResultBlockParam => b.type === 'tool_result');
             const request: Record<string, unknown> = {
               model: body.model,
               instructions: typeof body.system === 'string' ? body.system : '',
-              tools: declare(tools),
+              ...(tools.length ? { tools: declare(tools) } : {}),
               stream: true,
               max_output_tokens: Math.min(body.max_tokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
               reasoning: { effort: o.reasoningEffort ?? 'low' },
@@ -79,7 +80,7 @@ export function createOpenAIClient(o: OpenAIOptions): ModelClient {
               if (!origin) throw new ProviderError('provider', 'a tool result has no response to continue');
               request.previous_response_id = origin;
               request.input = results.map(r => ({ type: 'function_call_output', call_id: r.tool_use_id, output: typeof r.content === 'string' ? r.content : JSON.stringify(r.content ?? '') }));
-              for (const r of results) pending.delete(r.tool_use_id);
+              // the calls are forgotten only once the response has gone on: a failed request may be sent again
             } else {
               request.input = body.messages.flatMap(m => (typeof m.content === 'string' ? [{ role: m.role, content: m.content }] : []));
             }
@@ -167,6 +168,7 @@ export function createOpenAIClient(o: OpenAIOptions): ModelClient {
                 pending.set(call.id, id);
                 blocks.push({ type: 'tool_use', id: call.id, name: call.name, input });
               }
+              for (const r of results) pending.delete(r.tool_use_id);
               while (pending.size > 200) pending.delete(pending.keys().next().value!);
               const refused = incomplete === 'content_filter';
               return {

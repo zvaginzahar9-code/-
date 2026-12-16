@@ -419,5 +419,13 @@
  "текст скопирован": "text copied",
  "уточнить марку": "mark to confirm",
  "форма заявки": "the request form",
- "шт": "pcs"
+ "шт": "pcs",
+ "На странице: {what}": "On the page: {what}",
+ "Ищу на сайте": "Searching the site",
+ "Изделия: {what}": "Products: {what}",
+ "Открываю раздел каталога": "Opening the catalogue section",
+ "слышу": "hearing",
+ "распознаю": "transcribing",
+ "Слышу вас…": "I hear you…",
+ "Распознаю…": "Transcribing…"
 }

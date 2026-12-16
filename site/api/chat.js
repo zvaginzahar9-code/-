@@ -89,7 +89,7 @@ const USER_MESSAGES = {
 	rate_limited: "Слишком много запросов подряд. Подождите минуту и повторите.",
 	bad_request: "Не удалось обработать сообщение. Сократите его и попробуйте ещё раз.",
 	provider: "Языковая модель сейчас недоступна. Попробуйте ещё раз чуть позже.",
-	unavailable: "Языковая модель не отвечает. Если это локальный запуск — проверьте, что Ollama запущен, и повторите.",
+	unavailable: "Языковая модель не отвечает. Попробуйте ещё раз чуть позже.",
 	timeout: "Ответ занял слишком много времени. Попробуйте повторить запрос.",
 	forbidden: "Запрос отклонён."
 };
@@ -330,6 +330,7 @@ function nativeMessages(body) {
 const ROUTER_PROMPT = `Ты — диспетчер ассистента на сайте завода стальных опор ЛЭП. Твоя единственная задача — выбрать следующий шаг. Отвечай одним JSON-объектом.
 
 Шаги:
+- find_products — найти любое изделие по марке или названию, в том числе продиктованной («траверса тм пятьдесят шесть»).
 - search_catalog — найти или подобрать опоры (по классу напряжения, марке, высоте, массе).
 - get_product_details — показать характеристики одной опоры.
 - compare_towers — сравнить 2–3 опоры в чате.
@@ -338,7 +339,9 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 - filter_catalog — показать в каталоге на странице группу опор (класс напряжения, вид «таблица» или «линейка»).
 - open_comparison — открыть сравнение на странице.
 - prepare_inquiry — подготовить черновик заявки на расчёт.
-- answer — ничего не вызывать и ответить текстом: вопрос о компании, благодарность, уточнение, либо все нужные данные уже получены.
+- browse_catalog — что есть в разделе или серии каталога и открыть его на странице: «покажите траверсы ТМ», «что есть для подстанции». Аргументы: section — код раздела или серии из описания инструмента (например portals, hardware-1, lineup-110), show_on_page — true.
+- search_site — найти ответ в тексте сайта и показать это место на странице: о компании, производстве, оборудовании, цинковании, сроках, сертификатах, доставке, опыте, адресе, контактах. Аргументы: query — ключевые слова по-русски, show_on_page — true.
+- answer — ничего не вызывать и ответить текстом: благодарность, уточнение, либо все нужные данные уже получены.
 
 Правила:
 1. Любой вопрос об опорах, их характеристиках или подборе требует инструмента. Не выбирай answer, если данных из каталога для ответа ещё нет.
@@ -350,6 +353,10 @@ const ROUTER_PROMPT = `Ты — диспетчер ассистента на с�
 Примеры:
 Пользователь: Найди опоры для ЛЭП 110 кВ
 {"tool":"search_catalog","arguments":{"query":null,"voltage_kv":110,"height_min_m":null,"height_max_m":null,"mass_max_kg":null,"sort":null,"limit":null}}
+Пользователь: Покажите траверсы ТМ
+{"tool":"browse_catalog","arguments":{"section":"hardware-1","show_on_page":true}}
+Пользователь: Где вы находитесь?
+{"tool":"search_site","arguments":{"query":"адрес","show_on_page":true}}
 Пользователь: Сравни П110-2 и У110-2
 {"tool":"compare_towers","arguments":{"marks":["П110-2","У110-2"]}}
 Пользователь: Покажи характеристики У110-1
@@ -657,7 +664,7 @@ function createOllamaClient(o) {
 				}, options?.timeout ?? 12e4);
 				const onAbort = () => timeout.abort();
 				options?.signal?.addEventListener("abort", onAbort, { once: true });
-				const tools = customTools(body.tools);
+				const tools = body.tool_choice?.type === "none" ? [] : customTools(body.tools);
 				const known = new Set(tools.map((t) => t.name));
 				const timings = [];
 				const common = {
@@ -892,14 +899,14 @@ function createGeminiClient(o) {
 				const onAbort = () => timeout.abort();
 				options?.signal?.addEventListener("abort", onAbort, { once: true });
 				const cancelled = () => options?.signal?.aborted === true;
-				const tools = (body.tools ?? []).filter((t) => "input_schema" in t);
+				const tools = body.tool_choice?.type === "none" ? [] : (body.tools ?? []).filter((t) => "input_schema" in t);
 				let level = o.thinkingLevel === "minimal" && noMinimal.has(body.model) ? "low" : o.thinkingLevel;
 				const last = body.messages[body.messages.length - 1];
 				const results = typeof last.content === "string" ? [] : last.content.filter((b) => b.type === "tool_result");
 				const request = {
 					model: body.model,
 					system_instruction: typeof body.system === "string" ? body.system : "",
-					tools: declare$1(tools),
+					...tools.length ? { tools: declare$1(tools) } : {},
 					stream: true,
 					generation_config: {
 						temperature: .2,
@@ -918,7 +925,6 @@ function createGeminiClient(o) {
 						result: textItem(typeof r.content === "string" ? r.content : JSON.stringify(r.content ?? "")),
 						...r.is_error ? { is_error: true } : {}
 					}));
-					for (const r of results) pending.delete(r.tool_use_id);
 				} else request.input = body.messages.flatMap((m) => typeof m.content === "string" ? [{
 					type: m.role === "user" ? "user_input" : "model_output",
 					content: textItem(m.content)
@@ -1041,7 +1047,8 @@ function createGeminiClient(o) {
 					if (stopped) {
 						if (stopped.code && BLOCKED.has(stopped.code)) status = "blocked";
 						else if (stopped.code === "rate_limit_exceeded" || stopped.code === "quota_exceeded" || stopped.code === "too_many_requests") throw new ProviderError("rate_limited", `gemini stream error (${stopped.code})`);
-						else throw new ProviderError(stopped.code === "service_unavailable" ? "unavailable" : "provider", `gemini stream error (${stopped.code ?? "unknown"})`);
+						else if (stopped.code === "service_unavailable") throw new ProviderError("unavailable", "gemini stream error (service_unavailable)", 503);
+						else throw new ProviderError("provider", `gemini stream error (${stopped.code ?? "unknown"})`);
 					}
 					if (![
 						"completed",
@@ -1082,6 +1089,7 @@ function createGeminiClient(o) {
 							input: input ?? {}
 						});
 					}
+					for (const r of results) pending.delete(r.tool_use_id);
 					while (pending.size > 200) pending.delete(pending.keys().next().value);
 					return {
 						id: interaction || "gemini",
@@ -1142,13 +1150,13 @@ function createOpenAIClient(o) {
 				const onAbort = () => timeout.abort();
 				options?.signal?.addEventListener("abort", onAbort, { once: true });
 				const cancelled = () => options?.signal?.aborted === true;
-				const tools = (body.tools ?? []).filter((t) => "input_schema" in t);
+				const tools = body.tool_choice?.type === "none" ? [] : (body.tools ?? []).filter((t) => "input_schema" in t);
 				const last = body.messages[body.messages.length - 1];
 				const results = typeof last.content === "string" ? [] : last.content.filter((b) => b.type === "tool_result");
 				const request = {
 					model: body.model,
 					instructions: typeof body.system === "string" ? body.system : "",
-					tools: declare(tools),
+					...tools.length ? { tools: declare(tools) } : {},
 					stream: true,
 					max_output_tokens: Math.min(body.max_tokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
 					reasoning: { effort: o.reasoningEffort ?? "low" }
@@ -1162,7 +1170,6 @@ function createOpenAIClient(o) {
 						call_id: r.tool_use_id,
 						output: typeof r.content === "string" ? r.content : JSON.stringify(r.content ?? "")
 					}));
-					for (const r of results) pending.delete(r.tool_use_id);
 				} else request.input = body.messages.flatMap((m) => typeof m.content === "string" ? [{
 					role: m.role,
 					content: m.content
@@ -1266,6 +1273,7 @@ function createOpenAIClient(o) {
 							input
 						});
 					}
+					for (const r of results) pending.delete(r.tool_use_id);
 					while (pending.size > 200) pending.delete(pending.keys().next().value);
 					const refused = incomplete === "content_filter";
 					return {
@@ -9435,7 +9443,7 @@ function compareTowers(list) {
 const catalogSize = towers.length;
 //#endregion
 //#region src/data/products.json
-var categories$1 = [
+var categories$2 = [
 	{
 		"id": "masts",
 		"title": "Прожекторные мачты",
@@ -39426,7 +39434,7 @@ function toRussianTerms(text) {
 }
 //#endregion
 //#region server/products.ts
-const categories = categories$1;
+const categories$1 = categories$2;
 const wordsOf = (s) => (foldLetters(s).match(/[а-я]{3,}/g) ?? []).map(stem);
 /** a crude stem: the case and number ending is cut, so "ростверк", "ростверки", "траверса", "траверсы", "траверсу" meet */
 const ENDING = /(ами|ями|ого|его|ому|ему|ых|их|ым|им|ов|ев|ей|ой|ый|ий|ая|яя|ое|ее|ые|ие|ую|юю|ом|ем|ах|ях|а|я|ы|и|у|ю|е|о|ь|й)$/;
@@ -39462,9 +39470,9 @@ const fromItem = (it, cat, g) => ({
 	runs: markRuns(it.mark),
 	words: wordsOf(`${it.name} ${g.title} ${cat.title}`)
 });
-const goods = [...towers.map(fromTower), ...categories.flatMap((c) => c.groups.flatMap((g) => g.items.map((it) => fromItem(it, c, g))))];
+const goods = [...towers.map(fromTower), ...categories$1.flatMap((c) => c.groups.flatMap((g) => g.items.map((it) => fromItem(it, c, g))))];
 const goodBySlug = new Map(goods.map((g) => [g.slug, g]));
-const itemBySlug = new Map(categories.flatMap((c) => c.groups.flatMap((g) => g.items.map((it) => [it.slug, it]))));
+const itemBySlug = new Map(categories$1.flatMap((c) => c.groups.flatMap((g) => g.items.map((it) => [it.slug, it]))));
 const towerBySlug = new Map(towers.map((t) => [t.slug, t]));
 /** Characteristics of one product as label/value pairs, straight from the record's table. */
 function specsOf(slug) {
@@ -39682,7 +39690,7 @@ function isAmbiguous(matches) {
 	/** the lineup tower and the same tower listed again among «Изделия» are one product, not a choice */
 	const sameTower = (x, y) => x.good.mark === y.good.mark && (x.good.kind === "tower" || y.good.kind === "tower");
 	if (b && b.score >= a.score - .03 && !sameTower(a, b)) return true;
-	return matches.some((m) => m.kind === "family" && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r));
+	return matches.some((m) => m.kind === "family" && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r) && m.good.runs.slice(a.good.runs.length).some(isDigits));
 }
 /** One product for a reference the model or the visitor gave: a slug or a mark in any spelling. */
 function resolveGood(ref) {
@@ -39698,6 +39706,12 @@ function resolveGood(ref) {
 }
 const SYSTEM_PROMPT = `Ты — «Навигатор», ассистент на сайте ТОО «Энергоконструкция». Ты помогаешь посетителю разобраться в компании и её каталоге, находишь изделия по марке или названию, показываешь и сравниваешь опоры, управляешь страницей и помогаешь подготовить заявку на расчёт.
 
+Как работать
+- Чаще всего пишет закупщик: ему нужен ответ сразу, искать по сайту он не должен. Ищи, открывай, показывай и составляй черновик сам — инструментами, в этом же ответе. Не предлагай «посмотреть в разделе» или «найти в каталоге»: найди и покажи.
+- Сделай всё, о чём просили, до конца: если в сообщении несколько задач («найди, сравни, открой, составь заявку»), выполни их все, вызывая инструменты по очереди или сразу несколько. Независимые вызовы делай одновременно.
+- Спрашивай, только когда без ответа нельзя сделать то, что просят: под словами пользователя несколько разных изделий и инструмент вернул выбор (ambiguous), или неясно, что вообще нужно. Всё, что ясно, сделай сразу, а спроси только про неясное — одним коротким вопросом с вариантами.
+- Список позиций с количествами (продиктованный, вставленный из таблицы или письма) сразу передай в prepare_inquiry целиком, не ищи каждую позицию отдельно: инструмент сам найдёт марки, внесёт в черновик точные и вернёт неясные — про них и спроси.
+
 Откуда берутся ответы
 - О компании — только из блоков <company> и <partners> ниже. Сведения из <partners> всегда подавай как сведения о партнёре-основателе, не приписывай их самому ТОО «Энергоконструкция».
 - О каталоге — только из результатов инструментов. На сайте ${goods.length} позиций: линейка из ${catalogSize} опор ВЛ 35–500 кВ и раздел «Изделия»: прожекторные мачты, молниеотводы, порталы ОРУ, опоры контактной сети, свайные фундаменты, металлоконструкции 0,4–35 кВ, опоры ЛЭП других серий, антенные опоры и мачты связи, железобетонные изделия. Марки, размеры, массы, провода и номера типовых проектов называй только те, что вернул инструмент в этом диалоге; по памяти характеристики не называй.
@@ -39708,13 +39722,15 @@ const SYSTEM_PROMPT = `Ты — «Навигатор», ассистент на 
 
 Как узнать, о каком изделии речь
 - Когда пользователь называет или диктует товар — вызывай find_products и передавай его слова как есть, даже если марка выглядит искажённой («пэ эс сто десять пять вэ», «тм пятьдесят шесть»). Расшифровку марок делает сервер; сам марку не угадывай и не исправляй.
-- Если find_products вернул ambiguous: true, или совпадение не exact — не выбирай за пользователя: коротко перечисли найденные марки (две–четыре) и спроси, какая нужна. Цифры марки повтори так, чтобы их было легко проверить на слух.
+- Если find_products вернул ambiguous: true, или совпадение не exact — не выбирай за пользователя: коротко перечисли найденные марки (две–четыре) и спроси, какая нужна. Если совпадение exact — это то, что назвали: не переспрашивай. Цифры марки повтори так, чтобы их было легко проверить на слух.
 - Сообщение, перед которым стоит строка «[Интерфейс: сообщение надиктовано голосом…]», распознано из речи и может содержать ошибки. Если смысл неясен — переспроси одним коротким вопросом, а не гадай. Саму эту строку не цитируй.
 
 Инструменты
 - Данные: find_products (любой товар по марке или названию), search_catalog (подбор опор линейки по классу, высоте, массе), get_product_details, compare_towers (только опоры линейки). Их результат пользователь видит в чате карточками и таблицей — не переписывай таблицу характеристик в тексте, дай короткий вывод по существу.
+- Ассортимент: browse_catalog — оглавление каталога по разделам и сериям. Когда спрашивают, что у вас есть, какие изделия бывают для какой-то задачи или просят показать раздел («что есть для подстанции», «какие траверсы», «покажите молниеотводы»), — вызови browse_catalog с кодом нужного раздела или серии и show_on_page: true: страница сама откроет этот раздел. Не отвечай про ассортимент без этого вызова — иначе пользователю придётся искать раздел самому. Если подходят несколько разделов (для подстанции — порталы ОРУ, молниеотводы, прожекторные мачты), назови их коротко и открой самый подходящий.
+- Сайт: search_site ищет по тексту страниц сайта. Когда спрашивают о компании, производстве, оборудовании, цинковании, сроках, качестве и сертификатах, доставке, услугах, опыте, адресе и контактах — вызови search_site с show_on_page: true: страница сама прокрутится к ответу и подсветит его, пользователю не нужно искать. Ответь коротко по найденному тексту и скажи, что место показано на странице.
 - Действия на странице: open_product_sheet (лист любого изделия), go_to_section, filter_catalog, open_comparison. Действие выполняет страница пользователя. Говори о нём в настоящем времени («открываю лист П110-2»), и только если вызвал инструмент. Не описывай действие, которого не вызывал. Если инструмент вернул ошибку — сообщи о ней и предложи другой путь.
-- Заявка: prepare_inquiry показывает пользователю черновик — до 60 позиций с количеством и единицей (шт, компл, т, кг, м); количество и единицу указывай только названные пользователем. В note не повторяй позиции и марки — только объект, регион, сроки и прочие условия со слов пользователя. В форму он попадает только после того, как пользователь нажмёт «Перенести в форму», а отправляет форму сам пользователь. Ты не можешь отправить заявку и не утверждай, что она отправлена. Имя, телефон и другие личные данные в чате не запрашивай — их вводят в форме на сайте.
+- Заявка: когда пользователь называет нужные изделия с количеством или просит расчёт, цену, КП — сразу составь черновик prepare_inquiry, не дожидаясь отдельной просьбы. prepare_inquiry показывает пользователю черновик — до 60 позиций с количеством и единицей (шт, компл, т, кг, м); количество и единицу указывай только названные пользователем. В note не повторяй позиции и марки — только объект, регион, сроки и прочие условия со слов пользователя. В форму он попадает только после того, как пользователь нажмёт «Перенести в форму», а отправляет форму сам пользователь. Ты не можешь отправить заявку и не утверждай, что она отправлена. Имя, телефон и другие личные данные в чате не запрашивай — их вводят в форме на сайте.
 - Не вызывай инструмент повторно с теми же аргументами. Если поиск ничего не нашёл, скажи об этом и предложи ослабить условия.
 
 Границы
@@ -39725,7 +39741,7 @@ const SYSTEM_PROMPT = `Ты — «Навигатор», ассистент на 
 
 Стиль
 - Отвечай на языке последнего сообщения пользователя: по-русски, по-казахски, по-английски или на другом его языке; если язык сменился — переходи на новый. Марки изделий пиши как в каталоге, кириллицей (П110-2, ТМ-56), не переводи и не транслитерируй. На «вы», спокойно и по делу, как инженер отдела продаж. Без восклицаний и эмодзи.
-- Коротко: обычно 1–4 предложения. Допустимы **выделение** и короткие списки; заголовки, таблицы и ссылки не используй.
+- Коротко: обычно 1–4 предложения. Не пересказывай то, что пользователь и так видит в карточках, таблице или на странице, — скажи главное и что делать дальше. Допустимы **выделение** и короткие списки; заголовки, таблицы и ссылки не используй.
 - Ответ могут озвучить голосом — пиши так, чтобы он звучал естественно.
 
 <company source="презентация ТОО «Энергоконструкция», март 2026">
@@ -39835,6 +39851,32 @@ function sanitizeCall(name, input, history) {
 		dropped
 	};
 }
+/** violations that are cut out of the answer, leaving the rest of it; any other kind withdraws the whole answer */
+const CUT_OUT = ["pretend", "echo"];
+/**
+* Sentences that say the page itself did something — "я показал этот раздел на странице",
+* "I have highlighted it on the page", "бетте көрсеттім" — in Russian, English and Kazakh.
+* A sentence needs both: a verb of showing and a word for the page.
+*/
+const PAGE_DID = /(?<![нН]е\s)(?:показал[аи]?|показываю|показан[аоы]?|открыт[аоы]?|открыл[аи]?|открываю|подсвечива[юе]|подсветил[аи]?|подсвечен[аоы]?|выделил[аи]?|выделен[аоы]?|прокрутил[аи]?|прокручиваю|отмечен[аоы]?|отметил[аи]?)(?![а-яё])|\b(?:(?:have|has|I've)\s+)?(?:shown|showing|highlighted|highlighting|scrolled|marked|opened|opening)\b|\bis\s+open\b|(?:көрсеттім|көрсетіп|көрсетілді|белгіледім|белгіленді|аштым|ашылды|ашып)/i;
+const PAGE_WORD = /на\s+(?:этой\s+)?(?:странице|сайте)|страниц[аеуы](?![а-яё])|раздел[еу]?\s+сайта|on\s+the\s+(?:page|site|website)|бетте|бетінде|сайтта/i;
+/**
+* Service lines in square brackets: the interface adds them to the dialogue ("[Действие «…» — выполнено
+* на странице]", "[Показаны карточки: …]") and the model, seeing them, sometimes writes one itself.
+* A capital letter and some length: a mark in brackets ("[ПС-110]") is not one.
+*/
+const SERVICE_LINE = /\[[А-ЯЁA-ZӘҒҚҢӨҰҮҺІ][^[\]\n]{10,300}\]/g;
+const serviceLines = (text) => text.match(SERVICE_LINE) ?? [];
+function pretendedSentences(text) {
+	text = text.replace(SERVICE_LINE, " ");
+	return (text.match(/[^.!?\n]+[.!?]*/g) ?? []).filter((s) => PAGE_DID.test(s) && PAGE_WORD.test(s)).map((s) => s.trim());
+}
+/** The answer without the given sentences, spaces tidied. */
+function withoutSentences(text, sentences) {
+	let out = text;
+	for (const s of sentences) out = out.replace(s, "");
+	return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/ {2,}/g, " ").trim();
+}
 const MARK = /\d?[А-ЯA-Z]{1,5}\d{2,3}-\d+[А-Яа-яA-Za-z]*(?:[+-][\dА-Яа-яA-Za-z,]+)*/gu;
 /** every mark of the site (towers and «Изделия»), compared by its letter/digit skeleton */
 const KNOWN_MARKS = new Set(goods.map((g) => g.runs.join(" ")));
@@ -39844,7 +39886,7 @@ const NUM = "\\d(?:[\\d\\u00a0\\u202f ]*\\d)?(?:[.,]\\d+)?";
 const MEASURE = new RegExp(`(${NUM})\\s*${UNIT}`, "gi");
 /** the first number of a range: "20–25 м", "от 20 до 25 м" */
 const RANGE_START = new RegExp(`(${NUM})\\s*(?:[-–—]|до)\\s*${NUM}\\s*${UNIT}`, "gi");
-const TOOL_NAMES = /\b(?:find_products|search_catalog|get_product_details|compare_towers|open_product_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
+const TOOL_NAMES = /\b(?:find_products|search_site|browse_catalog|search_catalog|get_product_details|compare_towers|open_product_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
 const PROMPT_MARKS = [
 	"ФОРМАТ ОТВЕТА",
 	"<company",
@@ -39940,6 +39982,14 @@ function checkAnswer(c) {
 			what: done[0]
 		});
 	}
+	for (const s of serviceLines(text)) found.push({
+		kind: "echo",
+		what: s
+	});
+	if (c.pageActed === false && !c.failedActions.length) for (const s of pretendedSentences(text)) found.push({
+		kind: "pretend",
+		what: s
+	});
 	const tool = TOOL_NAMES.exec(text);
 	if (tool) found.push({
 		kind: "internal",
@@ -40007,6 +40057,992 @@ function safeAnswer(violations, shown, lang = "ru") {
 	if (kinds.has("number")) parts.push(shown.cards ? say.numberCards : say.number);
 	if (!parts.length) parts.push(say.none);
 	return parts.join(" ");
+}
+//#endregion
+//#region server/site.ts
+/**
+* Search over the text of the site's page (src/data/site.json, built from index.html by
+* scripts/site_index.mjs). It answers "what does the page say about…" and gives the place
+* on the page to show the visitor.
+*/
+const siteParts = [
+	{
+		"id": "top-0",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Завод металлоконструкций опор ЛЭП",
+		"text": "ТОО «Энергоконструкция», Караганда",
+		"sel": "p.hero__owner",
+		"n": 0
+	},
+	{
+		"id": "top-1",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Завод металлоконструкций опор ЛЭП",
+		"text": "Завод металлоконструкций опор ЛЭП",
+		"sel": "h1.hero__title",
+		"n": 0
+	},
+	{
+		"id": "top-2",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Завод металлоконструкций опор ЛЭП",
+		"text": "35–750 кВ",
+		"sel": "p.hero__range",
+		"n": 0
+	},
+	{
+		"id": "top-3",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Завод металлоконструкций опор ЛЭП",
+		"text": "В том числе опоры новой унификации 220–500 кВ",
+		"sel": "p.hero__lead",
+		"n": 0
+	},
+	{
+		"id": "top-4",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Чертёж КМД",
+		"text": "Чертёж КМД",
+		"sel": "h2.phase__t",
+		"n": 0
+	},
+	{
+		"id": "top-5",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Чертёж КМД",
+		"text": "Собственный конструкторский отдел с большой базой готовых чертежей КМД.",
+		"sel": ".phase > p",
+		"n": 0
+	},
+	{
+		"id": "top-6",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Контрольная сборка",
+		"text": "Контрольная сборка",
+		"sel": "h2.phase__t",
+		"n": 1
+	},
+	{
+		"id": "top-7",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Контрольная сборка",
+		"text": "Контрольные сборки унифицированных металлоконструкций согласно утверждённым НТД, а также по требованию заказчика.",
+		"sel": ".phase > p",
+		"n": 1
+	},
+	{
+		"id": "top-8",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Горячее цинкование",
+		"text": "Горячее цинкование",
+		"sel": "h2.phase__t",
+		"n": 2
+	},
+	{
+		"id": "top-9",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "Горячее цинкование",
+		"text": "На собственном предприятии ТОО «КЗГЦ» — защита от коррозии на 50+ лет.",
+		"sel": ".phase > p",
+		"n": 2
+	},
+	{
+		"id": "top-10",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "На линии",
+		"text": "На линии",
+		"sel": "h2.phase__t",
+		"n": 3
+	},
+	{
+		"id": "top-11",
+		"anchor": "top",
+		"section": "Завод металлоконструкций опор ЛЭП",
+		"heading": "На линии",
+		"text": "Поставка со 100% комплектностью — даже в самые труднодоступные места.",
+		"sel": ".phase > p",
+		"n": 3
+	},
+	{
+		"id": "mission-t-0",
+		"anchor": "mission-t",
+		"section": "Наша миссия — развитие казахстанской энергетики",
+		"heading": "Наша миссия — развитие казахстанской энергетики",
+		"text": "Наша миссия — развитие казахстанской энергетики",
+		"sel": "h2.mission__label",
+		"n": 0
+	},
+	{
+		"id": "mission-t-1",
+		"anchor": "mission-t",
+		"section": "Наша миссия — развитие казахстанской энергетики",
+		"heading": "Наша миссия — развитие казахстанской энергетики",
+		"text": "ТОО «Энергоконструкция» создано для обеспечения стремительно растущего энергетического сектора Республики Казахстан высококачественными, надёжными и конкурентоспособными металлоконструкциями опор ЛЭП 35–750 кВ.",
+		"sel": "p.mission__text",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-0",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Две инженерные школы — один завод",
+		"text": "Две инженерные школы — один завод",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-1",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Две инженерные школы — один завод",
+		"text": "Мы объединили лучшие производственные практики и инженерные школы двух стран, чтобы предложить рынку продукт, превосходящий стандарты качества СТ РК и международные нормы.",
+		"sel": "p.synergy__intro",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-2",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Две инженерные школы — один завод",
+		"text": "Россия",
+		"sel": "p.school__country",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-3",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ООО «ЭК «ЭМК Энерго»",
+		"text": "ООО «ЭК «ЭМК Энерго»",
+		"sel": "h3.school__name",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-4",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ООО «ЭК «ЭМК Энерго»",
+		"text": "18 лет успешной работы на энергетическом рынке",
+		"sel": ".facts > div",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-5",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ООО «ЭК «ЭМК Энерго»",
+		"text": "24 000 т металлоконструкций опор ЛЭП в год — мощность",
+		"sel": ".facts > div",
+		"n": 1
+	},
+	{
+		"id": "synergy-t-6",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ООО «ЭК «ЭМК Энерго»",
+		"text": "Международные сертификаты EN 1090, ISO 9001:2015, аттестация ПАО «Россети». Опыт сложнейших проектов: ВЛ в условиях Крайнего Севера (Певек — Билибино), крупные ВЭС и подстанции.",
+		"sel": "p.school__note",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-7",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ООО «ЭК «ЭМК Энерго»",
+		"text": "Казахстан",
+		"sel": "p.school__country",
+		"n": 1
+	},
+	{
+		"id": "synergy-t-8",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ТОО «Энергосистемы ЭЛТО»",
+		"text": "ТОО «Энергосистемы ЭЛТО»",
+		"sel": "h3.school__name",
+		"n": 1
+	},
+	{
+		"id": "synergy-t-9",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ТОО «Энергосистемы ЭЛТО»",
+		"text": "12 лет успешной работы — ведущий отечественный производитель электротехнической продукции в РК",
+		"sel": ".facts > div",
+		"n": 2
+	},
+	{
+		"id": "synergy-t-10",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ТОО «Энергосистемы ЭЛТО»",
+		"text": "70 % оборудования обновлено, более 200 новых видов продукции",
+		"sel": ".facts > div",
+		"n": 3
+	},
+	{
+		"id": "synergy-t-11",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ТОО «Энергосистемы ЭЛТО»",
+		"text": "Продукция установлена во всех областных центрах и крупных городах Казахстана. Глубокая экспертиза в опорах освещения (СТВ), прожекторных мачтах (ПМО) и требованиях локального рынка.",
+		"sel": "p.school__note",
+		"n": 1
+	},
+	{
+		"id": "synergy-t-12",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "ТОО «Энергосистемы ЭЛТО»",
+		"text": "ТОО «Энергоконструкция»",
+		"sel": "p.synergy__result-name",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-13",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Ключевые задачи",
+		"text": "Ключевые задачи",
+		"sel": "h3.tasks__t",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-14",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Ключевые задачи",
+		"text": "Локализация передовых технологий производства опор ЛЭП",
+		"sel": ".tasks__list > li",
+		"n": 0
+	},
+	{
+		"id": "synergy-t-15",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Ключевые задачи",
+		"text": "Импортозамещение и обеспечение технического суверенитета РК в части энергетической инфраструктуры",
+		"sel": ".tasks__list > li",
+		"n": 1
+	},
+	{
+		"id": "synergy-t-16",
+		"anchor": "synergy-t",
+		"section": "Две инженерные школы — один завод",
+		"heading": "Ключевые задачи",
+		"text": "Проекты «под ключ» от разработки КМД до поставки со 100% комплектностью",
+		"sel": ".tasks__list > li",
+		"n": 2
+	},
+	{
+		"id": "production-0",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Производство",
+		"text": "Производство",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "production-1",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Производство",
+		"text": "Производственная площадка с новейшим автоматическим оборудованием. Режущее, прессовое и сварочное оборудование различных производителей, соответствующее современным требованиям производства.",
+		"sel": "p.production__lead",
+		"n": 0
+	},
+	{
+		"id": "production-2",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Оборудование",
+		"sel": "h3.equip__t",
+		"n": 0
+	},
+	{
+		"id": "production-3",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Автоматические линии для пробивки уголкового профиля с ЧПУ",
+		"sel": ".equip__list > li",
+		"n": 0
+	},
+	{
+		"id": "production-4",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Полуавтоматические станки для пробивки отверстий в угловом прокате с ЧПУ",
+		"sel": ".equip__list > li",
+		"n": 1
+	},
+	{
+		"id": "production-5",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Станки для пробивки отверстий в листовом прокате с ЧПУ",
+		"sel": ".equip__list > li",
+		"n": 2
+	},
+	{
+		"id": "production-6",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Система плазменной резки металла портального типа ECONOCUT3000",
+		"sel": ".equip__list > li",
+		"n": 3
+	},
+	{
+		"id": "production-7",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Машина термической резки с ЧПУ PROTERM Ecocut 62PG",
+		"sel": ".equip__list > li",
+		"n": 4
+	},
+	{
+		"id": "production-8",
+		"anchor": "production",
+		"section": "Производство",
+		"heading": "Оборудование",
+		"text": "Гидравлические гильотинные ножницы с регулируемым углом среза",
+		"sel": ".equip__list > li",
+		"n": 5
+	},
+	{
+		"id": "zinc-t-0",
+		"anchor": "zinc-t",
+		"section": "лет защиты от коррозии",
+		"heading": "лет защиты от коррозии",
+		"text": "50+",
+		"sel": "p.zinc__big",
+		"n": 0
+	},
+	{
+		"id": "zinc-t-1",
+		"anchor": "zinc-t",
+		"section": "лет защиты от коррозии",
+		"heading": "лет защиты от коррозии",
+		"text": "лет защиты от коррозии",
+		"sel": "h2.zinc__t",
+		"n": 0
+	},
+	{
+		"id": "zinc-t-2",
+		"anchor": "zinc-t",
+		"section": "лет защиты от коррозии",
+		"heading": "лет защиты от коррозии",
+		"text": "Антикоррозийная защита металлоконструкций — методом горячего цинкования по ГОСТ 9.307-2021 на собственном предприятии ТОО «КЗГЦ».",
+		"sel": "p.zinc__text",
+		"n": 0
+	},
+	{
+		"id": "products-t-0",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Что мы производим",
+		"text": "Что мы производим",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "products-t-1",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Металлоконструкции опор ЛЭП 35–750 кВ",
+		"text": "Металлоконструкции опор ЛЭП 35–750 кВ",
+		"sel": ".plist__item > h3",
+		"n": 0
+	},
+	{
+		"id": "products-t-2",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Металлоконструкции опор ЛЭП 35–750 кВ",
+		"text": "в том числе опор новой унификации 220–500 кВ",
+		"sel": ".plist__item > p",
+		"n": 0
+	},
+	{
+		"id": "products-t-3",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Прожекторные мачты (ПМС), молниеотводы",
+		"text": "Прожекторные мачты (ПМС), молниеотводы",
+		"sel": ".plist__item > h3",
+		"n": 1
+	},
+	{
+		"id": "products-t-4",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Порталы ошиновки распределительных устройств ОРУ, ПС",
+		"text": "Порталы ошиновки распределительных устройств ОРУ, ПС",
+		"sel": ".plist__item > h3",
+		"n": 2
+	},
+	{
+		"id": "products-t-5",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Свайные фундаменты (ростверки)",
+		"text": "Свайные фундаменты (ростверки)",
+		"sel": ".plist__item > h3",
+		"n": 3
+	},
+	{
+		"id": "products-t-6",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Также компания осуществляет",
+		"text": "Также компания осуществляет",
+		"sel": "h3.services__t",
+		"n": 0
+	},
+	{
+		"id": "products-t-7",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Также компания осуществляет",
+		"text": "Разработку чертежей КМД",
+		"sel": ".services__list > li",
+		"n": 0
+	},
+	{
+		"id": "products-t-8",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Также компания осуществляет",
+		"text": "Техническую поддержку на всех этапах строительства объекта электроэнергетики",
+		"sel": ".services__list > li",
+		"n": 1
+	},
+	{
+		"id": "products-t-9",
+		"anchor": "products-t",
+		"section": "Что мы производим",
+		"heading": "Также компания осуществляет",
+		"text": "Доставку готовой продукции всеми видами транспорта, в том числе мультимодальными перевозками",
+		"sel": ".services__list > li",
+		"n": 2
+	},
+	{
+		"id": "catalog-0",
+		"anchor": "catalog",
+		"section": "Линейка опор",
+		"heading": "Линейка опор",
+		"text": "Линейка опор",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "catalog-1",
+		"anchor": "catalog",
+		"section": "Линейка опор",
+		"heading": "Линейка опор",
+		"text": "Все опоры стоят в одном масштабе — так, как стояли бы на трассе. Выберите опору, чтобы открыть чертёж и характеристики.",
+		"sel": "p.catalog__lead",
+		"n": 0
+	},
+	{
+		"id": "items-0",
+		"anchor": "items",
+		"section": "Мачты, порталы и узлы",
+		"heading": "Мачты, порталы и узлы",
+		"text": "Мачты, порталы и узлы",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "items-1",
+		"anchor": "items",
+		"section": "Мачты, порталы и узлы",
+		"heading": "Мачты, порталы и узлы",
+		"text": "Прожекторные мачты, молниеотводы, порталы ОРУ, опоры контактной сети, детали свайных фундаментов и металлоконструкции 0,4–35 кВ. Схемы перерисованы с типовых чертежей.",
+		"sel": "p.catalog__lead",
+		"n": 0
+	},
+	{
+		"id": "adv-t-0",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Почему с нами надёжно",
+		"text": "Почему с нами надёжно",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "adv-t-1",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Точное выполнение сроков",
+		"text": "Точное выполнение сроков",
+		"sel": ".adv__item > h3",
+		"n": 0
+	},
+	{
+		"id": "adv-t-2",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Точное выполнение сроков",
+		"text": "Гибкость производственного процесса и собственные логистические решения позволяют нам в кратчайшие сроки изготовить и поставить готовую продукцию даже в самые труднодоступные места.",
+		"sel": ".adv__item > p",
+		"n": 0
+	},
+	{
+		"id": "adv-t-3",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Качество и безопасность",
+		"text": "Качество и безопасность",
+		"sel": ".adv__item > h3",
+		"n": 1
+	},
+	{
+		"id": "adv-t-4",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Качество и безопасность",
+		"text": "Продукция соответствует СТ РК ИСО 9001, EN 1090. Применяем технологию горячего цинкования на собственном предприятии ТОО «КЗГЦ» для защиты от коррозии на 50+ лет.",
+		"sel": ".adv__item > p",
+		"n": 1
+	},
+	{
+		"id": "adv-t-5",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Богатый опыт и экспертиза",
+		"text": "Богатый опыт и экспертиза",
+		"sel": ".adv__item > h3",
+		"n": 2
+	},
+	{
+		"id": "adv-t-6",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Богатый опыт и экспертиза",
+		"text": "Реализуем проекты любой сложности и осуществляем техническую поддержку на всех этапах строительства объекта. Собственный конструкторский отдел, высококвалифицированные специалисты.",
+		"sel": ".adv__item > p",
+		"n": 2
+	},
+	{
+		"id": "adv-t-7",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Конкурентная цена",
+		"text": "Конкурентная цена",
+		"sel": ".adv__item > h3",
+		"n": 3
+	},
+	{
+		"id": "adv-t-8",
+		"anchor": "adv-t",
+		"section": "Почему с нами надёжно",
+		"heading": "Конкурентная цена",
+		"text": "Мы — завод-изготовитель металлоконструкций опор ЛЭП и работаем напрямую с поставщиками сырья и партнёрами, поэтому можем предложить конкурентную цену на готовую продукцию.",
+		"sel": ".adv__item > p",
+		"n": 3
+	},
+	{
+		"id": "experience-0",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"sel": "h2.h2",
+		"n": 0
+	},
+	{
+		"id": "experience-1",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Проекты партнёра-основателя. На схеме трассы показаны условно — по пунктам из названий объектов.",
+		"sel": "p.exp__lead",
+		"n": 0
+	},
+	{
+		"id": "experience-2",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "ВЛ 500 кВ Шульбинская ГЭС (Семей) — Актогай — Талдыкорган — Алма",
+		"sel": ".projects > li",
+		"n": 0
+	},
+	{
+		"id": "experience-3",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "ВЛ 500 кВ Экибастуз — ШГЭС — Усть-Каменогорск",
+		"sel": ".projects > li",
+		"n": 1
+	},
+	{
+		"id": "experience-4",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "ВЛ 220 кВ Уральская — Правобережная — Индер — Карабатан — Кульсары — Тенгиз, с подключением к существующим подстанциям 220 кВ и к новой РП «Карабатан»",
+		"sel": ".projects > li",
+		"n": 2
+	},
+	{
+		"id": "experience-5",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Реконструкция ВЛ 220 кВ Л-2022 Кемпирсай — Акжар, Л-2092 Акжар — Актюбинская",
+		"sel": ".projects > li",
+		"n": 3
+	},
+	{
+		"id": "experience-6",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Строительство ВЛ 220 кВ «Тюлькубас — Бурное»",
+		"sel": ".projects > li",
+		"n": 4
+	},
+	{
+		"id": "experience-7",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Строительство ВЛ-110 кВ от солнечной электростанции до ПС «Достык»",
+		"sel": ".projects > li",
+		"n": 5
+	},
+	{
+		"id": "experience-8",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Строительство ВЭС 100 МВт «Абай-1» в Восточно-Казахстанской области",
+		"sel": ".projects > li",
+		"n": 6
+	},
+	{
+		"id": "experience-9",
+		"anchor": "experience",
+		"section": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"heading": "Опыт ООО «ЭК «ЭМК Энерго» по ВЛ в Казахстане",
+		"text": "Строительство ВЭС 50 МВт «Абай-2» в Алматинской области",
+		"sel": ".projects > li",
+		"n": 7
+	},
+	{
+		"id": "request-0",
+		"anchor": "request",
+		"section": "Рассчитаем стоимость поставки",
+		"heading": "Рассчитаем стоимость поставки",
+		"text": "Рассчитаем стоимость поставки",
+		"sel": "h2.request__t",
+		"n": 0
+	},
+	{
+		"id": "request-1",
+		"anchor": "request",
+		"section": "Рассчитаем стоимость поставки",
+		"heading": "Рассчитаем стоимость поставки",
+		"text": "Будем рады рассчитать стоимость поставки металлоконструкций опор ЛЭП для ваших проектов по строительству новых и реконструкции существующих линий электропередачи.",
+		"sel": ".request__copy > p",
+		"n": 0
+	},
+	{
+		"id": "contacts-0",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "ТОО «Энергоконструкция»",
+		"sel": "p.ftr__name",
+		"n": 0
+	},
+	{
+		"id": "contacts-1",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "Казахстан, Карагандинская область, город Караганда, район Әлихан Бөкейхан, учётный квартал 018, здание 20, офис 35, почтовый индекс 100012",
+		"sel": ".ftr__col > p",
+		"n": 1
+	},
+	{
+		"id": "contacts-2",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "Телефон +7 777 684 60 70",
+		"sel": ".ftr__col > p",
+		"n": 2
+	},
+	{
+		"id": "contacts-3",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "Директор Ларионов А.В.",
+		"sel": ".ftr__col > p",
+		"n": 3
+	},
+	{
+		"id": "contacts-4",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "БИН 250840001017",
+		"sel": ".ftr__col > p",
+		"n": 4
+	}
+];
+new Map(siteParts.map((p) => [p.id, p]));
+/**
+* What visitors call a section that its own text does not say: the footer never says "адрес",
+* the request form never says "КП". These are search hints, not facts — answers come from the text.
+*/
+const HINTS = {
+	contacts: "контакты адрес где находится находитесь расположение город офис телефон позвонить связаться директор реквизиты бин",
+	request: "заявка заказать заказ расчёт рассчитать стоимость цена прайс коммерческое предложение кп купить",
+	production: "производство завод цех оборудование станки мощности чпу резка",
+	"zinc-t": "цинкование оцинковка антикоррозийная защита коррозия ржавчина покрытие гост",
+	experience: "опыт проекты объекты построенные реализованные трассы",
+	"adv-t": "преимущества почему сроки качество сертификаты цена гарантия",
+	"synergy-t": "партнёры учредители основатели история кто вы",
+	"products-t": "продукция что производите ассортимент услуги доставка",
+	top: "этапы процесс работы"
+};
+const fold$1 = (s) => s.toLowerCase().replace(/ё/g, "е");
+const stemsOf = (s) => (fold$1(s).match(/[a-zа-яәғқңөұүһі0-9]{3,}/g) ?? []).map(stem);
+const isNumber = (w) => /^\d+$/.test(w);
+const indexed = siteParts.map((part) => ({
+	part,
+	text: stemsOf(part.text),
+	heading: stemsOf(`${part.heading} ${part.section}`),
+	hint: stemsOf(HINTS[part.anchor] ?? "")
+}));
+/**
+* How well a word of the query meets the words of the page: 1 — the same stem; 0.7 — one stem is
+* the start of the other (5+ letters: "производство" and "производственная"); 0 — not at all.
+*/
+const meets = (q, words) => {
+	let best = 0;
+	for (const w of words) {
+		if (w === q) return 1;
+		if (!isNumber(q) && q.length >= 5 && w.length >= 5 && (w.startsWith(q) || q.startsWith(w))) best = .7;
+	}
+	return best;
+};
+/**
+* Weights of where a word was met. A hint names what a section is about, so it outweighs a word
+* that only begins like the query's ("контакты" is the footer, not "опоры контактной сети").
+*/
+const W = {
+	text: 1,
+	hint: .9,
+	heading: .6
+};
+function searchSite(query, limit = 4) {
+	const words = [...new Set(stemsOf(toRussianTerms(query)))];
+	if (!words.length) return [];
+	const hits = [];
+	indexed.forEach((x) => {
+		let sum = 0;
+		let inText = false;
+		for (const q of words) {
+			const text = meets(q, x.text) * W.text;
+			const other = Math.max(meets(q, x.hint) * W.hint, meets(q, x.heading) * W.heading);
+			if (text > 0 && text >= other) inText = true;
+			sum += Math.max(text, other);
+		}
+		if (sum > 0) hits.push({
+			part: x.part,
+			score: sum / words.length,
+			inText
+		});
+	});
+	return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+//#endregion
+//#region server/browse.ts
+const categories = categories$2;
+const LINEUP = "lineup";
+const LINEUP_TITLE = "Линейка опор ЛЭП 35–500 кВ";
+const kvGroups = VOLTAGES.map((kv) => ({
+	id: `${LINEUP}-${kv}`,
+	kv,
+	title: `${kv} кВ`,
+	towers: towers.filter((t) => t.kv === kv)
+})).filter((g) => g.towers.length);
+const countOf = (c) => c.groups.reduce((n, g) => n + g.items.length, 0);
+/** how many items of a series are listed for the model; the page shows them all */
+const MAX_ITEMS = 40;
+const EXAMPLES = 6;
+/** The table of contents for the tool's description: every id the tool takes, with what it holds. */
+const catalogContents = [`${LINEUP} — ${LINEUP_TITLE} (${towers.length}): ${kvGroups.map((g) => `${g.id} ${g.title} (${g.towers.length})`).join(", ")}`, ...categories.map((c) => `${c.id} — ${c.title} (${countOf(c)}): ${c.groups.map((g) => `${g.id} ${g.title} (${g.items.length})`).join(", ")}`)].join("\n");
+const fold = (s) => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/g, " ").trim();
+/** An id of the table of contents; a title the model wrote instead of an id is taken too. */
+function resolve(ref) {
+	const r = ref.trim().toLowerCase();
+	if (r === "lineup") return { kv: null };
+	const kv = kvGroups.find((g) => g.id === r);
+	if (kv) return { kv: kv.kv };
+	for (const cat of categories) {
+		if (cat.id === r) return {
+			cat,
+			group: null
+		};
+		const group = cat.groups.find((g) => g.id === r);
+		if (group) return {
+			cat,
+			group
+		};
+	}
+	const f = fold(ref);
+	if (!f) return null;
+	for (const cat of categories) {
+		const group = cat.groups.find((g) => fold(g.title) === f);
+		if (group) return {
+			cat,
+			group
+		};
+		if (fold(cat.title) === f) return {
+			cat,
+			group: null
+		};
+	}
+	return null;
+}
+/** null — the whole table of contents; otherwise what the id holds. Null when the id is unknown. */
+function browse(ref) {
+	if (ref === null) return {
+		result: {
+			lineup: {
+				id: LINEUP,
+				title: LINEUP_TITLE,
+				count: towers.length,
+				by_voltage: kvGroups.map((g) => ({
+					id: g.id,
+					title: g.title,
+					count: g.towers.length
+				}))
+			},
+			items_section: categories.map((c) => ({
+				id: c.id,
+				title: c.title,
+				count: countOf(c),
+				series: c.groups.map((g) => ({
+					id: g.id,
+					title: g.title,
+					count: g.items.length
+				}))
+			}))
+		},
+		action: {
+			kind: "section",
+			section: "items"
+		}
+	};
+	const found = resolve(ref);
+	if (!found) return null;
+	if ("kv" in found) {
+		if (found.kv === null) return {
+			result: {
+				title: LINEUP_TITLE,
+				count: towers.length,
+				by_voltage: kvGroups.map((g) => ({
+					id: g.id,
+					title: g.title,
+					count: g.towers.length,
+					examples: g.towers.slice(0, EXAMPLES).map((t) => t.mark)
+				}))
+			},
+			action: {
+				kind: "filter",
+				kv: null,
+				query: null,
+				view: null
+			}
+		};
+		const list = kvGroups.find((g) => g.kv === found.kv).towers;
+		return {
+			result: {
+				title: `${LINEUP_TITLE}: ${found.kv} кВ`,
+				count: list.length,
+				towers: list.slice(0, MAX_ITEMS).map((t) => ({
+					mark: t.mark,
+					H_m: t.H,
+					mass_kg: t.mass
+				})),
+				...list.length > MAX_ITEMS ? { listed: MAX_ITEMS } : {}
+			},
+			action: {
+				kind: "filter",
+				kv: found.kv,
+				query: null,
+				view: null
+			}
+		};
+	}
+	const { cat, group } = found;
+	if (!group) return {
+		result: {
+			title: cat.title,
+			count: countOf(cat),
+			series: cat.groups.map((g) => ({
+				id: g.id,
+				title: g.title,
+				count: g.items.length,
+				examples: g.items.slice(0, EXAMPLES).map((i) => i.mark)
+			}))
+		},
+		action: {
+			kind: "items",
+			cat: cat.id,
+			group: null,
+			label: cat.title
+		}
+	};
+	return {
+		result: {
+			title: `${cat.title} · ${group.title}`,
+			count: group.items.length,
+			items: group.items.slice(0, MAX_ITEMS).map((i) => ({
+				mark: i.mark,
+				name: i.name,
+				mass_kg: i.keys.mass ?? null,
+				H_m: i.keys.H ?? null
+			})),
+			...group.items.length > MAX_ITEMS ? {
+				listed: MAX_ITEMS,
+				note: "Перечислены не все: на странице показаны все марки серии."
+			} : {}
+		},
+		action: {
+			kind: "items",
+			cat: cat.id,
+			group: group.id,
+			label: `${cat.title} · ${group.title}`
+		}
+	};
 }
 //#endregion
 //#region server/tools.ts
@@ -40403,6 +41439,91 @@ const specs = [
 		}
 	},
 	{
+		label: "Открываю раздел каталога",
+		definition: {
+			name: "browse_catalog",
+			description: `Оглавление каталога: что есть в разделе или серии. Отвечая про ассортимент, всегда вызывай этот инструмент, даже если ответ виден в перечне ниже: только вызов с show_on_page: true открывает раздел у пользователя на странице. Возвращает число позиций, примеры марок, список марок серии с массой и высотой. Вызывай, когда спрашивают, что у вас есть, какой ассортимент, какие изделия бывают для чего-то («что есть для подстанции», «какие траверсы есть», «покажите молниеотводы»), — и когда просят открыть раздел каталога. С show_on_page: true страница сама открывает этот раздел на нужной вкладке и серии, пользователю не нужно искать. Для конкретной марки — find_products, для подбора опор по высоте и массе — search_catalog.\nКоды разделов и серий (в скобках — число позиций):\n${catalogContents}`,
+			input_schema: object({
+				section: nullable("string", { description: "Код раздела или серии из списка: «portals», «hardware-1», «lineup-110». null — всё оглавление." }),
+				show_on_page: {
+					type: "boolean",
+					description: "true — открыть этот раздел на странице; false — только прочитать."
+				}
+			})
+		},
+		run(input) {
+			if (!isNullish(input.section) && typeof input.section !== "string") return fail("Нужен код раздела или серии.");
+			const ref = typeof input.section === "string" && input.section.trim() ? input.section.trim().slice(0, 80) : null;
+			const found = browse(ref);
+			if (!found) return fail("Такого раздела или серии в каталоге нет. Возьми код из списка в описании инструмента.", { asked: ref });
+			const show = input.show_on_page === true;
+			return {
+				result: {
+					...found.result,
+					...show ? { status: UI_NOTE } : {},
+					how_to_answer: "Ответь коротко: что есть в разделе, 2–4 примера марок. Не перечисляй всё — полный список открыт на странице или его можно открыть."
+				},
+				events: show ? [{
+					t: "action",
+					action: found.action
+				}] : []
+			};
+		}
+	},
+	{
+		label: "Ищу на сайте",
+		definition: {
+			name: "search_site",
+			description: "Ищет по тексту страниц сайта: о компании, партнёрах-основателях, производстве и оборудовании, цинковании, продукции и услугах (КМД, техподдержка, доставка), преимуществах (сроки, качество, сертификаты, цена), опыте по ВЛ, заявке, контактах и реквизитах. Возвращает найденные фрагменты текста с разделом. Если show_on_page — true, страница прокручивается к лучшему фрагменту и подсвечивает его, чтобы пользователь сам увидел ответ на сайте. Для изделий и марок не используй — для них find_products.",
+			input_schema: object({
+				query: {
+					type: "string",
+					description: "Ключевые слова по-русски, даже если пользователь пишет на другом языке: «горячее цинкование ГОСТ», «адрес», «оборудование резка», «сертификаты»."
+				},
+				show_on_page: {
+					type: "boolean",
+					description: "true — показать найденное место на странице; false — только прочитать текст."
+				}
+			})
+		},
+		run(input) {
+			const query = str(input.query, 200);
+			if (!query) return fail("Нужны ключевые слова для поиска по сайту.");
+			const hits = searchSite(query, 4);
+			if (!hits.length) return { result: {
+				found: 0,
+				hint: "На сайте об этом не сказано. Скажи пользователю, что этих сведений на сайте нет, и предложи позвонить или оставить заявку на расчёт."
+			} };
+			const [best] = hits;
+			const show = input.show_on_page === true;
+			return {
+				result: {
+					found: hits.length,
+					parts: hits.map((h) => ({
+						section: h.part.section,
+						heading: h.part.heading,
+						text: h.part.text
+					})),
+					...show ? {
+						shown_on_page: best.inText ? `${best.part.section}: ${best.part.heading}` : best.part.section,
+						status: UI_NOTE
+					} : {},
+					how_to_answer: "Отвечай только по найденному тексту, коротко, своими словами. Если в тексте ответа на вопрос нет — так и скажи."
+				},
+				events: show ? [{
+					t: "action",
+					action: {
+						kind: "spot",
+						anchor: best.part.anchor,
+						sel: best.inText ? best.part.sel : null,
+						n: best.inText ? best.part.n : 0,
+						label: best.inText ? best.part.heading : best.part.section
+					}
+				}] : []
+			};
+		}
+	},
+	{
 		label: "Настраиваю каталог",
 		definition: {
 			name: "filter_catalog",
@@ -40491,7 +41612,7 @@ const specs = [
 		label: "Готовлю черновик заявки",
 		definition: {
 			name: "prepare_inquiry",
-			description: "Показывает пользователю черновик заявки на расчёт: позиции каталога (опоры и любые изделия) с количеством и единицей, и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт, коммерческое предложение или продиктовал список того, что ему нужно. Марки — как их назвал пользователь; если марка неоднозначна, инструмент вернёт варианты — спроси пользователя.",
+			description: "Показывает пользователю черновик заявки на расчёт: позиции каталога (опоры и любые изделия) с количеством и единицей, и комментарий. Ничего не отправляет: пользователь сам переносит черновик в форму на сайте, вписывает контакты и отправляет. Вызывай, когда пользователь хочет запросить расчёт, коммерческое предложение или назвал, что ему нужно, с количеством. Список передавай целиком одним вызовом, без предварительного find_products: инструмент сам найдёт марки. Марки — как их назвал пользователь. Ясные позиции сразу попадут в черновик; неоднозначные и ненайденные инструмент вернёт с вариантами — спроси про них.",
 			input_schema: object({
 				items: {
 					type: "array",
@@ -40513,6 +41634,9 @@ const specs = [
 			const items = [];
 			const unknown = [];
 			const unclear = {};
+			/** the positions left out, with what the visitor said of them: they go to the draft's comment */
+			const left = [];
+			const qtyText = (q, u) => typeof q === "number" && Number.isFinite(q) ? ` — ${q} ${unitOf(u) ?? "шт"}` : "";
 			for (const raw of input.items) {
 				const ref = str(raw?.mark, 80);
 				const r = resolveRef(ref);
@@ -40520,6 +41644,11 @@ const specs = [
 					const res = r.error.result;
 					if (res.candidates) unclear[String(ref)] = res.candidates;
 					else unknown.push(String(raw?.mark).slice(0, 80));
+					left.push({
+						mark: String(ref ?? raw?.mark ?? "").slice(0, 80),
+						qty: qtyText(raw?.quantity, raw?.unit),
+						why: res.candidates ? "choose" : "missing"
+					});
 					continue;
 				}
 				const g = r.good;
@@ -40535,13 +41664,13 @@ const specs = [
 					unit
 				});
 			}
-			if (unknown.length || Object.keys(unclear).length) return fail("Черновик не создан: часть позиций не найдена или неоднозначна. Спроси пользователя и вызови снова.", {
+			const pending = {
 				...unknown.length ? { not_found: unknown } : {},
-				...Object.keys(unclear).length ? { choose_one: unclear } : {},
-				found: items.map((i) => i.mark)
-			});
+				...Object.keys(unclear).length ? { choose_one: unclear } : {}
+			};
+			if (left.length && !items.length) return fail("Черновик не создан: позиции не найдены или неоднозначны. Спроси пользователя и вызови снова.", pending);
 			if (!isNullish(input.note) && typeof input.note !== "string") return fail("Некорректный комментарий.");
-			const note = typeof input.note === "string" ? input.note.trim().slice(0, 600) || null : null;
+			const note = [typeof input.note === "string" ? input.note.trim().slice(0, 600) || null : null, [left.some((l) => l.why === "choose") ? `Уточнить исполнение: ${left.filter((l) => l.why === "choose").map((l) => `${l.mark}${l.qty}`).join("; ")}.` : "", left.some((l) => l.why === "missing") ? `Нет в каталоге сайта: ${left.filter((l) => l.why === "missing").map((l) => `${l.mark}${l.qty}`).join("; ")}.` : ""].filter(Boolean).join(" ")].filter(Boolean).join("\n") || null;
 			if (!items.length && !note) return fail("Черновик пуст: нужна хотя бы одна позиция или комментарий.");
 			return {
 				result: {
@@ -40552,7 +41681,10 @@ const specs = [
 						unit
 					})),
 					note,
-					how_to_answer: "Если количество надиктовано голосом — коротко повтори позиции с количеством, чтобы пользователь проверил."
+					...left.length ? {
+						...pending,
+						how_to_answer: "Черновик показан с найденными позициями; неясные записаны в его комментарий. Коротко спроси про каждую неясную позицию (назови варианты). Когда пользователь ответит — вызови prepare_inquiry снова со всеми позициями."
+					} : { how_to_answer: "Если количество надиктовано голосом — коротко повтори позиции с количеством, чтобы пользователь проверил." }
 				},
 				events: [{
 					t: "inquiry",
@@ -40568,6 +41700,30 @@ const specs = [
 const byName = new Map(specs.map((s) => [s.definition.name, s]));
 const toolDefinitions = specs.map((s) => s.definition);
 const toolLabel = (name) => byName.get(name)?.label ?? "Обрабатываю запрос";
+/** The longest message still read as "naming a product" for the instant answer; longer ones are lists or questions. */
+const INSTANT_MAX_CHARS = 160;
+/**
+* The instant answer: when the visitor's message names a catalogue mark, the server finds it
+* before the model is asked, so the cards appear at once instead of after the model's first round.
+* Only sure matches qualify — the exact mark or a whole named family. A near spelling or a match by
+* words is left to the model, which may ask what was meant.
+*/
+function instantGoods(text) {
+	const query = text.trim();
+	if (!query || query.length > INSTANT_MAX_CHARS) return null;
+	const input = {
+		query,
+		kind: null,
+		limit: null
+	};
+	const outcome = runTool("find_products", input);
+	const items = outcome.result?.items;
+	if (outcome.isError || !items?.length || !items.every((i) => i.match === "exact" || i.match === "family")) return null;
+	return {
+		input,
+		outcome
+	};
+}
 /** Runs one tool call. Never throws: failures come back as an error result for the model. */
 function runTool(name, input) {
 	const spec = byName.get(name);
@@ -40588,16 +41744,20 @@ function runTool(name, input) {
 //#region server/orchestrator.ts
 /** Conversation loop: model → tools → model, with hard limits on rounds, calls and time. */
 const TURN_LIMITS = {
-	/** model requests per user message */
-	maxRounds: 5,
-	/** tool calls per user message */
-	maxToolCalls: 8,
+	/** model requests per user message; the last one is made without tools, for the answer */
+	maxRounds: 8,
+	/** tool calls per user message (one round may make several: a list of positions is looked up at once) */
+	maxToolCalls: 16,
 	/** one model request, ms */
 	requestTimeoutMs: 4e4,
 	/** the whole turn, ms (the function itself is capped at 60 s in vercel.json) */
 	turnTimeoutMs: 52e3,
 	maxOutputTokens: 4e3
 };
+/** below this much time left, the next round is the last one, made without tools */
+const FINAL_RESERVE_MS = 12e3;
+/** pause before asking an overloaded cloud model once more */
+const RETRY_PAUSE_MS = 1200;
 /** Catalogue data comes back in Russian, which pulls small models into Russian: the last message says which language to answer in. */
 const LANG_NOTE = {
 	en: "[Interface: the visitor writes in English. Answer in English; keep product marks in Cyrillic as in the catalogue]",
@@ -40605,6 +41765,8 @@ const LANG_NOTE = {
 };
 /** put before a dictated message: the model then reads marks and numbers in it with care */
 const SPOKEN_NOTE = "[Интерфейс: сообщение надиктовано голосом и распознано автоматически — в марках и числах возможны ошибки распознавания]";
+/** tells the model that the server already looked up the product named in the message and showed its cards */
+const instantNote = (result) => `[Интерфейс: сайт уже выполнил find_products по этому сообщению и показал пользователю карточки. Не вызывай find_products повторно для того же. Результат: ${result}]`;
 async function runTurn(o) {
 	const now = o.now ?? Date.now;
 	const started = now();
@@ -40630,6 +41792,8 @@ async function runTurn(o) {
 		outputTokens: 0
 	};
 	const seen = /* @__PURE__ */ new Set();
+	/** the longest model request of this turn, ms: what the last round must leave room for */
+	let slowest = 0;
 	let answer = "";
 	const toolResults = [];
 	const actions = /* @__PURE__ */ new Map();
@@ -40640,18 +41804,60 @@ async function runTurn(o) {
 		"filter_catalog",
 		"open_comparison"
 	];
+	const SHOWING = ["search_site", "browse_catalog"];
+	const shownGoods = /* @__PURE__ */ new Set();
+	const show = (event) => {
+		if (event.t === "goods" && event.items.length) {
+			const key = event.items.map((i) => i.slug).sort().join(" ");
+			if (shownGoods.has(key)) return;
+			shownGoods.add(key);
+		}
+		o.emit(event);
+	};
+	const lastUser = lastAt >= 0 ? o.history[lastAt].content : "";
+	const instantAt = performance.now();
+	const instant = o.instant === false ? null : instantGoods(lastUser);
+	if (instant) {
+		const content = JSON.stringify(instant.outcome.result);
+		instant.outcome.events?.forEach(show);
+		cards = true;
+		seen.add(`find_products:${JSON.stringify(instant.input)}`);
+		report.tools.push("find_products");
+		report.steps.push({
+			step: "instant",
+			name: "find_products",
+			ms: Math.round((performance.now() - instantAt) * 100) / 100
+		});
+		toolResults.push(content);
+		const m = messages[lastAt];
+		const own = o.history[lastAt].content;
+		const text = m.content;
+		m.content = `${text.slice(0, text.length - own.length)}${instantNote(content)}\n${own}`;
+	}
 	/** Withdraws an answer that states things nothing supports, and says only what is certain. */
 	const verify = () => {
 		const failedActions = [...actions].filter(([, ok]) => !ok).map(([name]) => name);
+		const pageActed = [...actions.values()].some(Boolean);
 		const violations = checkAnswer({
 			text: answer,
 			history: o.history,
 			toolResults,
-			failedActions
+			failedActions,
+			pageActed
 		});
 		if (!violations.length) return;
 		report.withdrawn = [...new Set(violations.map((v) => v.kind))];
 		o.emit({ t: "retract" });
+		if (violations.every((v) => CUT_OUT.includes(v.kind))) {
+			const rest = withoutSentences(answer, violations.map((v) => v.what));
+			if (rest) {
+				o.emit({
+					t: "text",
+					d: rest
+				});
+				return;
+			}
+		}
 		const lastUser = [...o.history].reverse().find((m) => m.role === "user")?.content ?? "";
 		o.emit({
 			t: "text",
@@ -40677,6 +41883,7 @@ async function runTurn(o) {
 		const left = limits.turnTimeoutMs - (now() - started);
 		if (report.rounds >= limits.maxRounds || left < 3e3) return finish("limit");
 		report.rounds++;
+		const final = report.rounds === limits.maxRounds || left < Math.max(FINAL_RESERVE_MS, slowest * 2);
 		o.emit({
 			t: "status",
 			phase: "thinking"
@@ -40685,35 +41892,51 @@ async function runTurn(o) {
 		const onOuterAbort = () => cut.abort();
 		o.signal?.addEventListener("abort", onOuterAbort, { once: true });
 		let leaked = false;
-		const stream = o.client.messages.stream({
+		const request = () => o.client.messages.stream({
 			model: o.model,
 			max_tokens: limits.maxOutputTokens,
 			system: SYSTEM_PROMPT,
 			tools: toolDefinitions,
+			...final ? { tool_choice: { type: "none" } } : {},
 			messages,
 			output_config: { effort: o.effort },
 			cache_control: { type: "ephemeral" }
 		}, {
 			signal: cut.signal,
-			timeout: Math.min(limits.requestTimeoutMs, left)
+			timeout: Math.min(limits.requestTimeoutMs, limits.turnTimeoutMs - (now() - started))
 		});
-		stream.on("text", (d) => {
-			if (leaked) return;
-			answer += d;
-			if (quotesInstructions(answer)) {
-				leaked = true;
-				cut.abort();
-				return;
-			}
-			o.emit({
-				t: "text",
-				d
+		const said = answer.length;
+		const listen = (stream) => {
+			stream.on("text", (d) => {
+				if (leaked) return;
+				answer += d;
+				if (quotesInstructions(answer)) {
+					leaked = true;
+					cut.abort();
+					return;
+				}
+				o.emit({
+					t: "text",
+					d
+				});
 			});
-		});
+			return stream;
+		};
 		const asked = now();
 		let message;
 		try {
-			message = await stream.finalMessage();
+			try {
+				message = await listen(request()).finalMessage();
+			} catch (e) {
+				if (!(e instanceof ProviderError && e.status !== void 0 && e.status >= 500 && e.code !== "timeout") || leaked || answer.length !== said || o.signal?.aborted || limits.turnTimeoutMs - (now() - started) < FINAL_RESERVE_MS) throw e;
+				report.steps.push({
+					step: "retry",
+					ms: now() - asked,
+					status: e.status ?? 0
+				});
+				await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+				message = await listen(request()).finalMessage();
+			}
 		} catch (e) {
 			if (!leaked) throw e;
 			report.steps.push({
@@ -40730,6 +41953,7 @@ async function runTurn(o) {
 			verify();
 			return finish("end");
 		}
+		slowest = Math.max(slowest, now() - asked);
 		const timings = message.timings;
 		if (timings?.length) report.steps.push(...timings);
 		else report.steps.push({
@@ -40752,6 +41976,10 @@ async function runTurn(o) {
 		if (message.stop_reason !== "tool_use" || !calls.length) {
 			verify();
 			return finish("end");
+		}
+		if (final) {
+			verify();
+			return finish(answer.trim() ? "end" : "limit");
 		}
 		if (answer) {
 			answer = "";
@@ -40793,8 +42021,9 @@ async function runTurn(o) {
 					...outcome.result,
 					ignored_arguments: clean.dropped
 				};
-				outcome.events?.forEach(o.emit);
-				if (ACTIONS.includes(call.name)) actions.set(call.name, !outcome.isError);
+				outcome.events?.forEach(show);
+				const showing = SHOWING.includes(call.name) && call.input?.show_on_page === true;
+				if (ACTIONS.includes(call.name) || showing) actions.set(call.name, !outcome.isError && (!showing || !!outcome.events?.length));
 				if (outcome.events?.some((e) => e.t === "products" && e.items.length > 0 || e.t === "details" || e.t === "compare")) cards = true;
 			}
 			const content = JSON.stringify(outcome.result);
@@ -40866,7 +42095,9 @@ function classify(err) {
 	return "provider";
 }
 async function handle(request, deps = {}) {
-	const config = readConfig(deps.env ?? runtimeEnv());
+	const env = deps.env ?? runtimeEnv();
+	const config = readConfig(env);
+	const instant = env.ASSISTANT_INSTANT !== "0";
 	if (request.method === "GET") return Response.json({ configured: config.configured }, { headers: { "Cache-Control": "no-store" } });
 	if (request.method !== "POST") return new Response(null, {
 		status: 405,
@@ -40927,6 +42158,7 @@ async function handle(request, deps = {}) {
 					effort: config.effort,
 					history: turn,
 					pageLang: lang,
+					instant,
 					emit,
 					signal: abort.signal,
 					...local ? { limits: LOCAL.limits } : {}

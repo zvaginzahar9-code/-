@@ -802,3 +802,57 @@ export function speakStream(h: SpeakHandlers): SpeechStream {
   if (audio && audio.state !== 'closed' && Date.now() > neuralDownUntil && typeof fetch === 'function') return neuralStream(h);
   return browserStream(h);
 }
+
+/**
+ * Live words while the visitor speaks, from the browser's own recognition, shown only as a hint:
+ * the site's recognition (hear.ts) transcribes a stretch of speech after a pause, several seconds
+ * later, and until then the visitor would see nothing of what they said. The hint is never sent
+ * as the message — the site's transcript is. Only on computers: on phones the browser's recogniser
+ * may take the microphone from the site's own capture. Any failure just leaves the hint out.
+ */
+export function speechPreview(onText: (text: string) => void): { stop(): void } | null {
+  const Ctor = recognitionCtor();
+  if (!Ctor || /android|iphone|ipad|mobile/i.test(navigator.userAgent) || !window.matchMedia?.('(pointer: fine)').matches) return null;
+  let active = true;
+  let said = ''; // the finished sessions: a recogniser ends at a pause and is started again
+  let rec: Recognition | null = null;
+  let restarts = 0;
+  const begin = () => {
+    if (!active || restarts++ > 20) return;
+    const r = new Ctor();
+    rec = r;
+    r.lang = SPEECH_TAG[visitorLang];
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    let now = '';
+    r.onresult = e => {
+      now = Array.from(e.results, x => x[0].transcript).join(' ');
+      if (active) onText(`${said} ${now}`.replace(/\s+/g, ' ').trim());
+    };
+    r.onerror = e => {
+      // no permission or no service: the hint is not shown, nothing else changes
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture' || e.error === 'network') active = false;
+    };
+    r.onend = () => {
+      said = `${said} ${now}`.trim();
+      if (active) window.setTimeout(begin, 50);
+    };
+    try {
+      r.start();
+    } catch {
+      active = false;
+    }
+  };
+  begin();
+  return {
+    stop() {
+      active = false;
+      try {
+        rec?.abort();
+      } catch {
+        /* already stopped */
+      }
+    },
+  };
+}

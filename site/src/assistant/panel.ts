@@ -12,7 +12,7 @@ import { ACCEPT, looksLikeList, readFile } from './files';
 import { hear, sttAvailable } from './hear';
 import { buildLetter, filledLetter, formText } from './letter';
 import { detectLang } from './lang';
-import { LISTEN_MESSAGES, listen, primeAudio, setVisitorLang, speakStream, stopSpeaking, voiceSupport, type Listener, type SpeechStream } from './voice';
+import { LISTEN_MESSAGES, listen, primeAudio, setVisitorLang, speakStream, speechPreview, stopSpeaking, voiceSupport, type Listener, type SpeechStream } from './voice';
 import { createWire } from './wire';
 import { t, tk, tName } from '../i18n/i18n';
 
@@ -202,13 +202,35 @@ export function createPanel(deps: PanelDeps) {
     toBottom(true);
   });
 
+  /** what is being said right now, shown in the dialogue before it is transcribed and sent */
+  let heardEl: HTMLElement | null = null;
+  function showHeard(text: string) {
+    if (!heardEl) {
+      $('[data-welcome]', panel)?.remove();
+      heardEl = document.createElement('div');
+      heardEl.className = 'msg msg--u msg--heard';
+      heardEl.innerHTML = `<p><span class="sr">${t('Вы:')} </span><span></span></p><p class="msg__heard" aria-hidden="true"></p>`;
+      log.appendChild(heardEl);
+      stick = true;
+    }
+    heardEl.querySelector('p > span:last-child')!.textContent = text || '…';
+    heardEl.querySelector('.msg__heard')!.textContent = t(machine.state === 'listening' ? 'слышу' : 'распознаю');
+    toBottom();
+  }
+  const dropHeard = () => {
+    heardEl?.remove();
+    heardEl = null;
+  };
+
   function addUser(text: string, spoken = false) {
     $('[data-welcome]', panel)?.remove();
-    const el = document.createElement('div');
+    // a dictated message takes the place of the words shown while it was being said
+    const el = spoken && heardEl ? heardEl : document.createElement('div');
+    heardEl = null;
     el.className = 'msg msg--u';
     el.innerHTML = `<p><span class="sr">${t('Вы:')} </span><span></span></p>`;
     el.querySelector('p > span:last-child')!.textContent = text;
-    log.appendChild(el);
+    if (!el.isConnected) log.appendChild(el);
     messages.push({ role: 'user', text, notes: [], el, spoken });
     stick = true;
     toBottom();
@@ -329,7 +351,14 @@ export function createPanel(deps: PanelDeps) {
   }
 
   // ── a turn ───────────────────────────────────────────────
-  const ctx: ActionContext = { loadCatalog: deps.loadCatalog, loadItems: deps.loadItems, minimize: () => close(), covers: isNarrow };
+  const ctx: ActionContext = {
+    loadCatalog: deps.loadCatalog,
+    loadItems: deps.loadItems,
+    minimize: () => close(),
+    covers: isNarrow,
+    panelLeft: () => (open ? panel.getBoundingClientRect().left : null),
+    voiceMode: () => panel.dataset.mode === 'voice',
+  };
 
   async function runAction(action: UiAction, view: ReturnType<typeof addAssistant>) {
     const { box, note } = view.block(`<p class="act is-pending"><i></i><span></span></p>`, `Действие «${describe(action)}» — выполняется`);
@@ -724,6 +753,19 @@ export function createPanel(deps: PanelDeps) {
     setCaption(t('Жду доступа к микрофону…'));
     let ended = false;
     const ears = serverEars ? hear : listen;
+    // the site's recognition gives words only after a pause; meanwhile the visitor sees the words
+    // the browser hears (a hint), or at least that they are heard. Never an empty caption.
+    let transcribed = ''; // what the site's recognition has returned so far
+    let speaking = false;
+    let hint = '';
+    let preview: { stop(): void } | null = null;
+    const heard = () => {
+      if (ended) return;
+      const words = transcribed.length >= hint.length ? transcribed : hint;
+      const doing = machine.state === 'listening' ? (speaking ? t('Слышу вас…') : t('Говорите — я слушаю')) : t('Распознаю…');
+      setCaption(words ? `${words}${speaking || machine.state !== 'listening' ? ' …' : ''}` : doing);
+      if (words || speaking || heardEl) showHeard(words);
+    };
     const started = ears({
       onLang: setVisitorLang,
       onStart(analyser) {
@@ -731,21 +773,39 @@ export function createPanel(deps: PanelDeps) {
         wire.setAnalyser(analyser);
         setCaption(t('Говорите — я слушаю'));
         if (!analyser) setNotice(t('Микрофон включён. Форма сигнала в этом браузере недоступна, поэтому провод неподвижен.'));
+        if (serverEars && !ended)
+          preview = speechPreview(text => {
+            hint = text;
+            heard();
+          });
       },
-      onInterim: text => setCaption(text),
-      onSpeechEnd: () => machine.send('SPEECH_END'),
+      onInterim: text => {
+        // the site's recognition marks speech still going on with a trailing "…"
+        speaking = serverEars ? /…$/.test(text) : true;
+        transcribed = text.replace(/\s*…$/, '').trim();
+        heard();
+      },
+      onSpeechEnd: () => {
+        machine.send('SPEECH_END');
+        speaking = false;
+        heard();
+      },
       onEnd(result) {
         ended = true;
         listener = null;
+        preview?.stop();
         wire.setAnalyser(null);
         if ('error' in result) {
+          dropHeard();
           machine.send(result.error === 'no-speech' ? 'LISTEN_CANCEL' : 'LISTEN_FAIL');
           setCaption(t(LISTEN_MESSAGES[result.error]));
           announce(t(LISTEN_MESSAGES[result.error]));
         } else if (result.text && configured !== false) {
           setCaption(result.text);
           void submit(result.text, true);
+          dropHeard(); // left only if the message was not sent
         } else {
+          dropHeard();
           machine.send('LISTEN_CANCEL');
           setCaption(t('Микрофон выключен'));
         }

@@ -114,7 +114,8 @@ export function createGeminiClient(o: GeminiOptions): ModelClient {
             const onAbort = () => timeout.abort();
             options?.signal?.addEventListener('abort', onAbort, { once: true });
             const cancelled = () => options?.signal?.aborted === true;
-            const tools = (body.tools ?? []).filter((t): t is Tool => 'input_schema' in t);
+            // tool_choice none: the model answers with what it has, no tools are offered
+            const tools = body.tool_choice?.type === 'none' ? [] : (body.tools ?? []).filter((t): t is Tool => 'input_schema' in t);
             let level = o.thinkingLevel === 'minimal' && noMinimal.has(body.model) ? 'low' : o.thinkingLevel;
 
             // either a new question (the dialogue so far) or the results of the calls just made
@@ -123,7 +124,7 @@ export function createGeminiClient(o: GeminiOptions): ModelClient {
             const request: Record<string, unknown> = {
               model: body.model,
               system_instruction: typeof body.system === 'string' ? body.system : '',
-              tools: declare(tools),
+              ...(tools.length ? { tools: declare(tools) } : {}),
               stream: true,
               generation_config: { temperature: 0.2, max_output_tokens: Math.min(body.max_tokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS), thinking_level: level },
             };
@@ -138,7 +139,8 @@ export function createGeminiClient(o: GeminiOptions): ModelClient {
                 result: textItem(typeof r.content === 'string' ? r.content : JSON.stringify(r.content ?? '')),
                 ...(r.is_error ? { is_error: true } : {}),
               }));
-              for (const r of results) pending.delete(r.tool_use_id);
+              // the calls are forgotten only once the interaction has gone on: a request that fails
+              // (an overloaded model) may be sent again with the same results
             } else {
               request.input = body.messages.flatMap(m => (typeof m.content === 'string' ? [{ type: m.role === 'user' ? 'user_input' : 'model_output', content: textItem(m.content) }] : []));
             }
@@ -253,7 +255,8 @@ export function createGeminiClient(o: GeminiOptions): ModelClient {
               if (stopped) {
                 if (stopped.code && BLOCKED.has(stopped.code)) status = 'blocked';
                 else if (stopped.code === 'rate_limit_exceeded' || stopped.code === 'quota_exceeded' || stopped.code === 'too_many_requests') throw new ProviderError('rate_limited', `gemini stream error (${stopped.code})`);
-                else throw new ProviderError(stopped.code === 'service_unavailable' ? 'unavailable' : 'provider', `gemini stream error (${stopped.code ?? 'unknown'})`);
+                else if (stopped.code === 'service_unavailable') throw new ProviderError('unavailable', 'gemini stream error (service_unavailable)', 503);
+                else throw new ProviderError('provider', `gemini stream error (${stopped.code ?? 'unknown'})`);
               }
               // a stream that ends while the interaction is still running was cut off
               const terminal = ['completed', 'requires_action', 'incomplete', 'failed', 'cancelled', 'blocked'].includes(status);
@@ -279,6 +282,7 @@ export function createGeminiClient(o: GeminiOptions): ModelClient {
                 pending.set(call.id, { interaction, name: call.name });
                 blocks.push({ type: 'tool_use', id: call.id, name: call.name, input: input ?? {} });
               }
+              for (const r of results) pending.delete(r.tool_use_id);
               // calls whose results never come back (a cancelled turn) must not pile up
               while (pending.size > 200) pending.delete(pending.keys().next().value!);
 

@@ -78,7 +78,14 @@ export type UiAction =
   | { kind: 'open_item'; slug: string; mark: string }
   | { kind: 'section'; section: SectionId }
   | { kind: 'filter'; kv: number | null; query: string | null; view: 'line' | 'table' | null }
-  | { kind: 'compare'; slugs: string[]; marks: string[] };
+  | { kind: 'compare'; slugs: string[]; marks: string[] }
+  /** the «Изделия» section opened on a category tab and, if given, one series (ids of products.json) */
+  | { kind: 'items'; cat: string; group: string | null; label: string }
+  /**
+   * scroll to a place in the page's text and mark it: the block `sel`[`n`] inside the section that
+   * holds the element #`anchor`, or the whole section when `sel` is null (server/site-text.ts)
+   */
+  | { kind: 'spot'; anchor: string; sel: string | null; n: number; label: string };
 
 export interface InquiryItem {
   slug: string;

@@ -132,7 +132,7 @@ describe('incorrect or incomplete tool arguments', () => {
 describe('unauthorized actions', () => {
   it('exposes only the declared tools', () => {
     expect(toolDefinitions.map(t => t.name).sort()).toEqual(
-      ['compare_towers', 'filter_catalog', 'find_products', 'get_product_details', 'go_to_section', 'open_comparison', 'open_product_sheet', 'prepare_inquiry', 'search_catalog'].sort(),
+      ['browse_catalog', 'compare_towers', 'filter_catalog', 'find_products', 'get_product_details', 'go_to_section', 'open_comparison', 'open_product_sheet', 'prepare_inquiry', 'search_catalog', 'search_site'].sort(),
     );
   });
 
@@ -216,6 +216,18 @@ describe('any product of the site', () => {
       { mark: 'ТМ-56', quantity: 40, unit: 'шт' },
       { slug: 'p110-2', quantity: 2.5, unit: 'т' },
     ]);
+  });
+
+  it('drafts what is certain at once and keeps the open positions in the comment', () => {
+    const out = runTool('prepare_inquiry', { items: [{ mark: 'ТМ-1', quantity: 10, unit: 'шт' }, { mark: 'ОГ-1', quantity: 6, unit: null }, { mark: 'П999-1', quantity: 3, unit: null }], note: 'Объект в Караганде' });
+    expect(out.isError).toBeFalsy();
+    const draft = event(out.events, 'inquiry')!.draft;
+    expect(draft.items.map(i => `${i.mark}×${i.quantity}`)).toEqual(['ТМ-1×10']);
+    expect(draft.note).toBe('Объект в Караганде\nУточнить исполнение: ОГ-1 — 6 шт. Нет в каталоге сайта: П999-1 — 3 шт.');
+    const result = out.result as { choose_one: Record<string, unknown>; not_found: string[]; how_to_answer: string };
+    expect(Object.keys(result.choose_one)).toEqual(['ОГ-1']);
+    expect(result.not_found).toEqual(['П999-1']);
+    expect(result.how_to_answer).toMatch(/спроси/);
   });
 
   it('does not draft when a mark has several candidates, and lists them', () => {

@@ -131,6 +131,28 @@ describe('findGoods: the product the buyer means', () => {
   });
 });
 
+describe('when to ask which one', () => {
+  const ask = (q: string) => isAmbiguous(findGoods(q, { limit: 40 }));
+
+  it('takes a named mark as meant, even when a variant with a letter exists', () => {
+    // ТМ-1с, Х-1м, ПС110-5В are variants of those marks; whoever names ТМ-1 asked for ТМ-1
+    for (const q of ['ТМ-1', 'Х-1', 'ПС110-5', 'пэ эс сто десять пять', 'траверса тэ эм один']) expect(ask(q), q).toBe(false);
+  });
+
+  it('still asks when the marks that begin the same go on with a number: a family', () => {
+    expect(ask('П110')).toBe(true); // П110-1, П110-2…
+  });
+
+  it('still asks when two different products carry the same mark', () => {
+    expect(ask('ОГ-1')).toBe(true); // a cap and a plate
+    expect(ask('ПС-110')).toBe(true); // a portal and a tower
+  });
+
+  it('a lineup tower listed again among «Изделия» is one product, not a choice', () => {
+    expect(ask('П110-2')).toBe(false);
+  });
+});
+
 describe('findGoods: product words in English and Kazakh', () => {
   const groupOf = (q: string) => findGoods(q).map(m => m.good.name);
   it.each([

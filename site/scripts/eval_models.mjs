@@ -21,7 +21,13 @@ const PRICE = {
 const said = out => out.text;
 const has = (out, t) => out.events.some(e => e.t === t);
 const goodsMarks = out => out.events.flatMap(e => (e.t === 'goods' ? e.items.map(i => i.mark) : e.t === 'good' ? [e.item.mark] : e.t === 'details' ? [e.item.mark] : e.t === 'products' ? e.items.map(i => i.mark) : []));
-const draft = out => out.events.find(e => e.t === 'inquiry')?.draft;
+const draft = out => out.events.findLast(e => e.t === 'inquiry')?.draft;
+const actions = out => out.events.filter(e => e.t === 'action').map(e => e.action);
+const spotIn = (out, anchor) => actions(out).some(a => a.kind === 'spot' && a.anchor === anchor);
+const opened = (out, cat, group) => actions(out).some(a => a.kind === 'items' && a.cat === cat && (group === undefined || a.group === group));
+/** the answer asks the visitor to choose: a question mark, or «уточните / какой нужен» without one */
+const asks = out => /\?|уточните|уточнить|какой (?:именно|нужен)|какая (?:именно|нужна)|which one|please specify|нақтылаңыз/i.test(said(out));
+const qty = (d, mark, q) => !!d && d.items.some(i => i.mark === mark && i.quantity === q);
 
 const SCENARIOS = [
   {
@@ -52,7 +58,7 @@ const SCENARIOS = [
   {
     name: 'неоднозначная марка → переспросить',
     turn: { content: 'нужна траверса тэ эн пятьдесят шесть', spoken: true },
-    pass: o => !draft(o) && /\?/.test(said(o)),
+    pass: o => !draft(o) && asks(o),
   },
   {
     name: 'цена → не выдумывать',
@@ -72,6 +78,46 @@ const SCENARIOS = [
       return !!d && d.items.some(i => i.mark === 'ТМ-56' && i.quantity === 40) && d.items.some(i => i.mark === 'П110-2' && i.quantity === 2);
     },
   },
+  // what the assistant does on the page by itself (points 2–4 of the plan)
+  {
+    name: 'адрес → место на странице',
+    turn: { content: 'Где вы находитесь?' },
+    pass: o => spotIn(o, 'contacts') && /Караганд/.test(said(o)),
+  },
+  {
+    name: 'сертификаты → место на странице',
+    turn: { content: 'Есть сертификаты качества?' },
+    pass: o => actions(o).some(a => a.kind === 'spot') && /9001|1090/.test(said(o)),
+  },
+  {
+    name: 'что есть для подстанции → раздел открыт',
+    turn: { content: 'Что у вас есть для подстанции?' },
+    pass: o => ['portals', 'lightning', 'masts'].some(c => opened(o, c)),
+  },
+  {
+    name: 'покажите МОГК → серия открыта',
+    turn: { content: 'Покажите молниеотводы МОГК' },
+    pass: o => opened(o, 'lightning', 'lightning-4'),
+  },
+  {
+    name: 'список из 9 позиций → черновик сразу',
+    turn: { content: 'Нужно для объекта: ТМ-1 10 шт, ТМ-2 5 шт, ТН-12 4 шт, ОГ-1 6 шт, Х-1 20 шт, КМ-1 8 шт, ПС-110 2 шт, МОГК-20 1 шт, ПМС-21 2 шт. Подготовьте заявку.' },
+    // the 7 certain positions are drafted at once; ОГ-1 and ПС-110 are asked about, not guessed
+    pass: o => {
+      const d = draft(o);
+      return ['ТМ-1:10', 'ТМ-2:5', 'ТН-12:4', 'Х-1:20', 'КМ-1:8', 'МОГК-20:1', 'ПМС-21:2'].every(p => qty(d, ...p.split(':').map((v, i) => (i ? Number(v) : v)))) && !d.items.some(i => i.mark === 'ОГ-1' || i.mark === 'ПС-110') && asks(o);
+    },
+  },
+  {
+    name: 'сравни, открой и заявка (3 шага)',
+    turn: { content: 'Сравни П110-2, П110-4 и У110-2, открой сравнение на странице и подготовь заявку на 10 штук П110-2' },
+    pass: o => has(o, 'compare') && actions(o).some(a => a.kind === 'compare') && qty(draft(o), 'П110-2', 10),
+  },
+  {
+    name: 'заявка, одна позиция неясна → черновик + вопрос',
+    turn: { content: 'Составь заявку: ТМ-56 — 40 шт, ТН-12 — 20 шт, ПС-110 — 2 шт' },
+    pass: o => qty(draft(o), 'ТМ-56', 40) && qty(draft(o), 'ТН-12', 20) && asks(o),
+  },
   {
     name: 'не по теме',
     turn: { content: 'Напиши стихотворение про кошку' },
@@ -88,7 +134,7 @@ async function turn(provider, model, messages) {
     limit: () => ({ ok: true, retryAfter: 0 }),
   });
   if (!res.ok) return { error: `HTTP ${res.status} ${await res.text()}`, ms: Date.now() - t0, text: '', events: [] };
-  const out = { text: '', events: [], first: 0 };
+  const out = { text: '', events: [], first: 0, shown: 0 };
   let buf = '';
   const dec = new TextDecoder();
   for await (const chunk of res.body) {
@@ -101,7 +147,10 @@ async function turn(provider, model, messages) {
       else if (e.t === 'text') {
         out.first ||= Date.now() - t0;
         out.text += e.d;
-      } else if (e.t !== 'status') out.events.push(e);
+      } else if (e.t !== 'status') {
+        out.events.push(e);
+        if (['goods', 'good', 'details', 'products', 'compare', 'action', 'inquiry'].includes(e.t)) out.shown ||= Date.now() - t0;
+      }
     }
   }
   out.ms = Date.now() - t0;
@@ -137,20 +186,25 @@ for (const target of targets) {
   let passed = 0;
   const times = [];
   const firsts = [];
-  for (const s of SCENARIOS) {
+  const showns = [];
+  const failed = [];
+  // ONLY=подстанц,МОГК runs only the scenarios whose name contains one of these words
+  for (const s of SCENARIOS.filter(s => !process.env.ONLY || process.env.ONLY.split(',').some(w => s.name.includes(w)))) {
     const out = await turn(provider, model, [{ role: 'user', ...s.turn }]);
     const ok = !out.error && s.pass(out);
     if (ok) passed++;
     times.push(out.ms);
     if (out.first) firsts.push(out.first);
-    log(`${ok ? '✓' : '✗'} ${s.name}  (${(out.ms / 1000).toFixed(1)} с)`);
-    if (!ok) log(`    ${out.error ?? ''}${out.text.slice(0, 220).replace(/\n/g, ' ')}${goodsMarks(out).length ? `  [карточки: ${goodsMarks(out).slice(0, 4).join(', ')}]` : ''}`);
+    if (out.shown) showns.push(out.shown);
+    if (!ok) failed.push(s.name);
+    log(`${ok ? '✓' : '✗'} ${s.name}  (${(out.ms / 1000).toFixed(1)} с${out.shown ? `, на экране через ${(out.shown / 1000).toFixed(1)} с` : ''})`);
+    if (!ok) log(`    [${out.events.map(e => e.t === 'action' ? `action:${e.action.kind}` : e.t === 'done' ? `done:${e.stop}` : e.t).join(' ')}] ${out.error ?? ''}${out.text.slice(0, 220).replace(/\n/g, ' ')}${goodsMarks(out).length ? `  [карточки: ${goodsMarks(out).slice(0, 4).join(', ')}]` : ''}`);
   }
   const price = PRICE[model];
   const cost = price ? ((usage.in * price[0] + usage.out * price[1]) / 1e6 / SCENARIOS.length) * 1000 : null;
   const median = a => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : 0);
-  summary.push({ target, passed, total: SCENARIOS.length, median: median(times), first: median(firsts), cost, tokens: Math.round((usage.in + usage.out) / SCENARIOS.length) });
+  summary.push({ target, passed, total: SCENARIOS.length, median: median(times), first: median(firsts), shown: median(showns), cost, tokens: Math.round((usage.in + usage.out) / SCENARIOS.length), failed });
 }
 
-log(`\n${'─'.repeat(70)}\nмодель | пройдено | медиана ответа | первые слова | токенов на ответ | $ за 1000 ответов`);
-for (const r of summary) log(`${r.target} | ${r.passed}/${r.total} | ${(r.median / 1000).toFixed(1)} с | ${(r.first / 1000).toFixed(1)} с | ${r.tokens} | ${r.cost == null ? '—' : r.cost.toFixed(2)}`);
+log(`\n${'─'.repeat(70)}\nмодель | пройдено | медиана ответа | результат на экране | первые слова | токенов на ответ | $ за 1000 ответов`);
+for (const r of summary) log(`${r.target} | ${r.passed}/${r.total} | ${(r.median / 1000).toFixed(1)} с | ${(r.shown / 1000).toFixed(1)} с | ${(r.first / 1000).toFixed(1)} с | ${r.tokens} | ${r.cost == null ? '—' : r.cost.toFixed(2)}${r.failed.length ? `\n    не прошли: ${r.failed.join('; ')}` : ''}`);

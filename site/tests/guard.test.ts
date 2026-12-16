@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkAnswer, safeAnswer, sanitizeCall } from '../server/guard';
+import { checkAnswer, pretendedSentences, safeAnswer, sanitizeCall, serviceLines, withoutSentences } from '../server/guard';
 import { handle } from '../server/handler';
 import { runTool } from '../server/tools';
 import type { ChatTurn, ServerEvent } from '../src/assistant/protocol';
@@ -147,6 +147,46 @@ describe('arguments the model added on its own are dropped', () => {
   });
 });
 
+describe('a page action that never happened', () => {
+  it('finds a sentence saying the page showed something, in Russian, English and Kazakh', () => {
+    expect(pretendedSentences('Продукция соответствует ИСО 9001. Я показал этот раздел на странице сайта.')).toEqual(['Я показал этот раздел на странице сайта.']);
+    expect(pretendedSentences('Нужное место показано на странице.')).toHaveLength(1);
+    expect(pretendedSentences('Yes, we galvanize. I have highlighted this section on the page for you.')).toEqual(['I have highlighted this section on the page for you.']);
+    expect(pretendedSentences('Иә. Бұл орынды бетте көрсеттім.')).toEqual(['Бұл орынды бетте көрсеттім.']);
+  });
+
+  it('knows "opened" too', () => {
+    expect(pretendedSentences('В каталоге 33 молниеотвода МОГК. Список серии открыт на странице.')).toEqual(['Список серии открыт на странице.']);
+    expect(pretendedSentences('The list is open on the page.')).toHaveLength(1);
+  });
+
+  it('finds service lines the model wrote itself, wherever it stands, and not a mark in brackets', () => {
+    const text = 'Вот серия МОГК. [Действие «Изделия: Молниеотводы» — выполнено на странице] Есть 33 марки [МОГК-10].';
+    expect(serviceLines(text)).toEqual(['[Действие «Изделия: Молниеотводы» — выполнено на странице]']);
+    const base = { text, history: user('Покажите МОГК'), toolResults: [], failedActions: [] };
+    // even after a real action: only the interface writes these lines
+    expect(checkAnswer({ ...base, pageActed: true }).map(v => v.kind)).toEqual(['echo']);
+  });
+
+  it('leaves alone what does not claim a page action', () => {
+    expect(pretendedSentences('Вы можете открыть её лист на сайте или добавить в заявку.')).toEqual([]);
+    expect(pretendedSentences('Траверса ТМ-56 показана на карточке выше.')).toEqual([]);
+    expect(pretendedSentences('На сайте есть раздел «Производство».')).toEqual([]);
+    expect(pretendedSentences('Этого я не показал на странице.')).toEqual([]);
+  });
+
+  it('is checked only when no page action ran this turn', () => {
+    const text = 'Мы в Караганде. Я показал адрес на странице.';
+    const base = { text, history: user('Где вы?'), toolResults: [], failedActions: [] };
+    expect(checkAnswer({ ...base, pageActed: false }).map(v => v.kind)).toEqual(['pretend']);
+    expect(checkAnswer({ ...base, pageActed: true })).toEqual([]);
+  });
+
+  it('takes out only that sentence', () => {
+    expect(withoutSentences('Мы в Караганде. Я показал адрес на странице. Телефон в контактах.', ['Я показал адрес на странице.'])).toBe('Мы в Караганде. Телефон в контактах.');
+  });
+});
+
 describe('in a turn', () => {
   const ENV = { ASSISTANT_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'k' };
   async function turn(steps: Step[], question: string) {
@@ -162,16 +202,35 @@ describe('in a turn', () => {
 
   it('an invented specification never stays on screen', async () => {
     const { shown, types } = await turn([{ text: 'Опора П110-2 имеет высоту 15 м и массу 1200 кг.' }], 'Расскажи про П110-2');
-    expect(types).toEqual(['retract', 'done']);
+    expect(types).toEqual(['goods', 'retract', 'done']);
     expect(shown).not.toMatch(/15 м|1200/);
-    expect(shown).toContain('Назовите марку');
+    // the product's cards are already on screen, so the answer points to them
+    expect(shown).toContain('в карточках');
   });
 
   it('an answer built from the tool result is delivered unchanged', async () => {
     const answer = 'Опора П110-2: высота 31 м, масса 2726 кг.';
     const { shown, types } = await turn([{ tool: 'get_product_details', input: { mark: 'П110-2' } }, { text: answer }], 'Характеристики П110-2');
-    expect(types).toEqual(['details', 'done']);
+    expect(types).toEqual(['goods', 'details', 'done']);
     expect(shown).toBe(answer.replace(/ $/, ''));
+  });
+
+  it('an answer that says it showed a place it never showed keeps everything but that sentence', async () => {
+    const { shown, types } = await turn([{ text: 'Продукция соответствует СТ РК ИСО 9001 и EN 1090. Я показал этот раздел на странице.' }], 'Есть сертификаты?');
+    expect(types).toEqual(['retract', 'done']);
+    expect(shown).toBe('Продукция соответствует СТ РК ИСО 9001 и EN 1090.');
+  });
+
+  it('an answer that copies the interface\'s service line loses the line and the false claim', async () => {
+    const { shown } = await turn([{ text: 'В каталоге 33 молниеотвода МОГК. Список серии открыт на странице. [Действие «Изделия: МОГК» — выполнено на странице]' }], 'Покажите МОГК');
+    expect(shown).toBe('В каталоге 33 молниеотвода МОГК.');
+  });
+
+  it('an answer about a place that was shown stays as it is', async () => {
+    const answer = 'Сертификаты: EN 1090, ISO 9001:2015. Место показано на странице.';
+    const { shown, types } = await turn([{ tool: 'search_site', input: { query: 'сертификаты', show_on_page: true } }, { text: answer }], 'Есть сертификаты?');
+    expect(types).toEqual(['action', 'done']);
+    expect(shown).toBe(answer);
   });
 
   it('a failed action announced as done is replaced by the truth, and no action reaches the page', async () => {

@@ -317,8 +317,10 @@ export function isAmbiguous(matches: Match[]): boolean {
   /** the lineup tower and the same tower listed again among «Изделия» are one product, not a choice */
   const sameTower = (x: Match, y: Match) => x.good.mark === y.good.mark && (x.good.kind === 'tower' || y.good.kind === 'tower');
   if (b && b.score >= a.score - 0.03 && !sameTower(a, b)) return true;
-  // the exact mark is also the beginning of other marks that were found ("П110" and "П110-2")
-  return matches.some(m => m.kind === 'family' && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r));
+  // the exact mark is also the beginning of other marks that were found, and they go on with a number:
+  // "П110" may mean "П110-2". A letter after it is a variant of that same mark ("ТМ-1" and "ТМ-1с",
+  // "ПС110-5" and "ПС110-5В"): the visitor who named "ТМ-1" asked for ТМ-1.
+  return matches.some(m => m.kind === 'family' && m.good.runs.length > a.good.runs.length && a.good.runs.every((r, k) => m.good.runs[k] === r) && m.good.runs.slice(a.good.runs.length).some(isDigits));
 }
 
 /** One product for a reference the model or the visitor gave: a slug or a mark in any spelling. */

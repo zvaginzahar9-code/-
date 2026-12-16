@@ -97,7 +97,7 @@ describe('a turn through Gemini', () => {
     expect(r.url + JSON.stringify(r.body) + JSON.stringify(events)).not.toContain('AIza-test-key');
     expect(r.body).toMatchObject({ model: 'gemini-3.5-flash-lite', stream: true, generation_config: { thinking_level: 'minimal' } });
     expect(r.body.system_instruction).toContain('Навигатор');
-    expect(r.body.tools).toHaveLength(9);
+    expect(r.body.tools).toHaveLength(11);
     expect(r.body.tools[0]).toMatchObject({ type: 'function', name: 'find_products' });
     expect(r.body.input).toEqual([{ type: 'user_input', content: [{ type: 'text', text: 'Какой у вас телефон?' }] }]);
   });
@@ -113,8 +113,19 @@ describe('a turn through Gemini', () => {
     expect(second.input).toHaveLength(1);
     expect(second.input[0]).toMatchObject({ type: 'function_result', name: 'search_catalog', call_id: 'fc_1' });
     expect(second.input[0].result[0].text).toContain('1П110-6');
-    expect(second.tools).toHaveLength(9);
+    expect(second.tools).toHaveLength(11);
     expect(second.system_instruction).toContain('Навигатор');
+  });
+
+  it('continues the same interaction when the model was overloaded at the first try', async () => {
+    const busy = new Response(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE' } }), { status: 503 });
+    const { fetch, requests } = fakeGemini([call('i1', 'fc_1', 'search_catalog', { voltage_kv: 110 }), busy, answer('i2', 'Нашёл опоры 110 кВ.')]);
+    const { text, kinds } = await chat(fetch);
+    expect(kinds).toEqual(['products', 'done']);
+    expect(text).toBe('Нашёл опоры 110 кВ.');
+    expect(requests).toHaveLength(3);
+    expect(requests[2].body.previous_interaction_id).toBe('i1');
+    expect(requests[2].body.input[0]).toMatchObject({ type: 'function_result', call_id: 'fc_1' });
   });
 
   it('sends earlier turns as typed history', async () => {
@@ -162,7 +173,7 @@ describe('a turn through Gemini', () => {
       { event_type: 'interaction.status_update', status: 'requires_action' },
     ];
     const r = await chat(fakeGemini([empty, answer('i2', 'Вот.')]).fetch, 'Покажи характеристики П110-2');
-    expect(r.kinds).toEqual(['details', 'done']);
+    expect(r.kinds).toEqual(['goods', 'details', 'done']);
   });
 
   it('takes arguments sent as text in `arguments` or repeated whole when the step closes', async () => {
@@ -181,7 +192,7 @@ describe('a turn through Gemini', () => {
       { event_type: 'step.stop', index: 0, step: { type: 'function_call', id: 'fc_1', name: 'get_product_details', arguments: { mark: 'П110-2' } } },
       { event_type: 'interaction.status_update', status: 'requires_action' },
     ];
-    expect((await chat(fakeGemini([onStop, answer('i2', 'Вот.')]).fetch, 'Покажи характеристики П110-2')).kinds).toEqual(['details', 'done']);
+    expect((await chat(fakeGemini([onStop, answer('i2', 'Вот.')]).fetch, 'Покажи характеристики П110-2')).kinds).toEqual(['goods', 'details', 'done']);
   });
 
   it('reports a cut-off answer and a blocked one for what they are', async () => {
@@ -247,5 +258,20 @@ describe('tool schemas for Gemini', () => {
       Object.values(o).forEach(walk);
     };
     toolDefinitions.forEach(t => walk(toGeminiSchema(t.input_schema)));
+  });
+});
+
+describe('the last round, without tools', () => {
+  it('offers Gemini no tools when tool_choice is none', async () => {
+    let sent: Record<string, unknown> = {};
+    const fetch = (async (_u: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response('', { status: 500 });
+    }) as unknown as typeof globalThis.fetch;
+    const client = createGeminiClient({ apiKey: 'k', baseUrl: 'https://g', thinkingLevel: 'low', fetch });
+    await client.messages.stream({ model: 'gemini-3.5-flash-lite', max_tokens: 100, messages: [{ role: 'user', content: 'q' }], tools: toolDefinitions, tool_choice: { type: 'none' } }).finalMessage().catch(() => {});
+    expect(sent.tools).toBeUndefined();
+    await client.messages.stream({ model: 'gemini-3.5-flash-lite', max_tokens: 100, messages: [{ role: 'user', content: 'q' }], tools: toolDefinitions }).finalMessage().catch(() => {});
+    expect((sent.tools as unknown[]).length).toBe(toolDefinitions.length);
   });
 });

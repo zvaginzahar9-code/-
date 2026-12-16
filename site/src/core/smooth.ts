@@ -21,9 +21,9 @@ export function lockScroll(on: boolean) {
   document.documentElement.style.overflow = on ? 'hidden' : '';
 }
 
-export function scrollToEl(el: Element | string) {
-  if (lenis) lenis.scrollTo(el as HTMLElement, { offset: -60 });
-  else (typeof el === 'string' ? document.querySelector(el) : el)?.scrollIntoView({ behavior: 'smooth' });
+export function scrollToEl(el: Element | string, offset = -60) {
+  if (lenis) lenis.scrollTo(el as HTMLElement, { offset });
+  else (typeof el === 'string' ? document.querySelector(el) : el)?.scrollIntoView({ behavior: 'smooth', block: offset === -60 ? 'start' : 'center' });
 }
 
 export { gsap, ScrollTrigger, Flip };

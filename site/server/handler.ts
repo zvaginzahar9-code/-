@@ -54,7 +54,10 @@ function classify(err: unknown): ErrorCode {
 }
 
 export async function handle(request: Request, deps: HandlerDeps = {}): Promise<Response> {
-  const config = readConfig(deps.env ?? runtimeEnv());
+  const env = deps.env ?? runtimeEnv();
+  const config = readConfig(env);
+  // ASSISTANT_INSTANT=0 turns the instant product answer off (to measure it, or if it ever misbehaves)
+  const instant = env.ASSISTANT_INSTANT !== '0';
 
   if (request.method === 'GET') {
     return Response.json({ configured: config.configured }, { headers: { 'Cache-Control': 'no-store' } });
@@ -111,7 +114,7 @@ export async function handle(request: Request, deps: HandlerDeps = {}): Promise<
         }
       };
       try {
-        const report = await runTurn({ client, model: config.model, effort: config.effort, history: turn, pageLang: lang, emit, signal: abort.signal, ...(local ? { limits: LOCAL.limits } : {}) });
+        const report = await runTurn({ client, model: config.model, effort: config.effort, history: turn, pageLang: lang, instant, emit, signal: abort.signal, ...(local ? { limits: LOCAL.limits } : {}) });
         // operational log: no message text, no client address
         console.log(JSON.stringify({ evt: 'assistant_turn', provider: config.provider, model: config.model, ...(local ? { toolMode: config.ollama.toolMode } : {}), ms: Date.now() - started, ...report }));
       } catch (err) {

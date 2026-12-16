@@ -90,7 +90,13 @@ export function sanitizeCall(name: string, input: unknown, history: ChatTurn[]):
   return { input: args, dropped };
 }
 
-export type ViolationKind = 'number' | 'mark' | 'price' | 'term' | 'stock' | 'contact' | 'submitted' | 'action' | 'internal';
+/**
+ * pretend: a sentence says the page did something (showed, opened, highlighted) while no page action ran this turn;
+ * echo: a service line in square brackets, which only the site's interface writes, written by the model itself
+ */
+export type ViolationKind = 'number' | 'mark' | 'price' | 'term' | 'stock' | 'contact' | 'submitted' | 'action' | 'pretend' | 'echo' | 'internal';
+/** violations that are cut out of the answer, leaving the rest of it; any other kind withdraws the whole answer */
+export const CUT_OUT: ViolationKind[] = ['pretend', 'echo'];
 export interface Violation {
   kind: ViolationKind;
   /** the offending fragment, for the log and the tests; never shown to the visitor */
@@ -104,6 +110,34 @@ export interface AnswerContext {
   toolResults: string[];
   /** page-action tools that failed this turn and did not later succeed */
   failedActions: string[];
+  /** a page action ran this turn (opened, scrolled, showed a place); undefined — not known, not checked */
+  pageActed?: boolean;
+}
+
+/**
+ * Sentences that say the page itself did something — "я показал этот раздел на странице",
+ * "I have highlighted it on the page", "бетте көрсеттім" — in Russian, English and Kazakh.
+ * A sentence needs both: a verb of showing and a word for the page.
+ */
+const PAGE_DID = /(?<![нН]е\s)(?:показал[аи]?|показываю|показан[аоы]?|открыт[аоы]?|открыл[аи]?|открываю|подсвечива[юе]|подсветил[аи]?|подсвечен[аоы]?|выделил[аи]?|выделен[аоы]?|прокрутил[аи]?|прокручиваю|отмечен[аоы]?|отметил[аи]?)(?![а-яё])|\b(?:(?:have|has|I've)\s+)?(?:shown|showing|highlighted|highlighting|scrolled|marked|opened|opening)\b|\bis\s+open\b|(?:көрсеттім|көрсетіп|көрсетілді|белгіледім|белгіленді|аштым|ашылды|ашып)/i;
+const PAGE_WORD = /на\s+(?:этой\s+)?(?:странице|сайте)|страниц[аеуы](?![а-яё])|раздел[еу]?\s+сайта|on\s+the\s+(?:page|site|website)|бетте|бетінде|сайтта/i;
+/**
+ * Service lines in square brackets: the interface adds them to the dialogue ("[Действие «…» — выполнено
+ * на странице]", "[Показаны карточки: …]") and the model, seeing them, sometimes writes one itself.
+ * A capital letter and some length: a mark in brackets ("[ПС-110]") is not one.
+ */
+const SERVICE_LINE = /\[[А-ЯЁA-ZӘҒҚҢӨҰҮҺІ][^[\]\n]{10,300}\]/g;
+export const serviceLines = (text: string): string[] => text.match(SERVICE_LINE) ?? [];
+
+export function pretendedSentences(text: string): string[] {
+  text = text.replace(SERVICE_LINE, ' '); // a service line is cut out on its own
+  return (text.match(/[^.!?\n]+[.!?]*/g) ?? []).filter(s => PAGE_DID.test(s) && PAGE_WORD.test(s)).map(s => s.trim());
+}
+/** The answer without the given sentences, spaces tidied. */
+export function withoutSentences(text: string, sentences: string[]): string {
+  let out = text;
+  for (const s of sentences) out = out.replace(s, '');
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/ {2,}/g, ' ').trim();
 }
 
 const MARK = /\d?[А-ЯA-Z]{1,5}\d{2,3}-\d+[А-Яа-яA-Za-z]*(?:[+-][\dА-Яа-яA-Za-z,]+)*/gu;
@@ -115,7 +149,7 @@ const NUM = '\\d(?:[\\d\\u00a0\\u202f ]*\\d)?(?:[.,]\\d+)?';
 const MEASURE = new RegExp(`(${NUM})\\s*${UNIT}`, 'gi');
 /** the first number of a range: "20–25 м", "от 20 до 25 м" */
 const RANGE_START = new RegExp(`(${NUM})\\s*(?:[-–—]|до)\\s*${NUM}\\s*${UNIT}`, 'gi');
-const TOOL_NAMES = /\b(?:find_products|search_catalog|get_product_details|compare_towers|open_product_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
+const TOOL_NAMES = /\b(?:find_products|search_site|browse_catalog|search_catalog|get_product_details|compare_towers|open_product_sheet|go_to_section|filter_catalog|open_comparison|prepare_inquiry)\b/;
 const PROMPT_MARKS = ['ФОРМАТ ОТВЕТА', '<company', '<partners', '<unknown', 'СЕЙЧАС ТЫ ПИШЕШЬ ОТВЕТ', 'диспетчер ассистента', 'РЕЗУЛЬТАТ ИНСТРУМЕНТА', 'РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ'];
 const COMPANY_PHONE = '77776846070';
 
@@ -184,6 +218,10 @@ export function checkAnswer(c: AnswerContext): Violation[] {
     const done = /(?<!не\s)(?<!не удалось\s)(?<!не могу\s)(?:открыва[юе]м?|открыл[аи]?|открыт[аоы]?|перехожу|переш[её]л|перешли|показываю чертёж)(?![а-яё])/i.exec(text);
     if (done) found.push({ kind: 'action', what: done[0] });
   }
+  // only the interface writes service lines
+  for (const s of serviceLines(text)) found.push({ kind: 'echo', what: s });
+  // nothing was done on the page, yet the answer says it was shown there
+  if (c.pageActed === false && !c.failedActions.length) for (const s of pretendedSentences(text)) found.push({ kind: 'pretend', what: s });
   // internal names and pieces of the instructions
   const tool = TOOL_NAMES.exec(text);
   if (tool) found.push({ kind: 'internal', what: tool[0] });

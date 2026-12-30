@@ -6,6 +6,7 @@ import { handleSpec } from './server/spec-handler.ts';
 import { handleStt } from './server/stt.ts';
 import { handleLead } from './server/lead.ts';
 import { handleTts } from './server/tts.ts';
+import { buildPages, loadCatalog, stylesheet, fonts, fileOf } from './pages/render.ts';
 
 interface Item { slug: string; mark: string; kv: number; H: number | null; h: number | null; L: number | null; mass: number | null; project: string | null }
 
@@ -21,10 +22,45 @@ function catalogTable(): Plugin {
       const rows = items
         .map(
           it =>
-            `<tr data-slug="${it.slug}" data-kv="${it.kv}"><th scope="row"><a href="#/opora/${it.slug}">${esc(it.mark)}</a></th><td>${it.kv}</td><td>${fmt(it.H)}</td><td>${fmt(it.h)}</td><td>${fmt(it.L)}</td><td>${it.mass == null ? '—' : it.mass.toLocaleString('ru-RU')}</td><td>${esc(it.project ?? '—')}</td></tr>`,
+            `<tr data-slug="${it.slug}" data-kv="${it.kv}"><th scope="row"><a href="/opora/${it.slug}" data-lp="/opora/${it.slug}">${esc(it.mark)}</a></th><td>${it.kv}</td><td>${fmt(it.H)}</td><td>${fmt(it.h)}</td><td>${fmt(it.L)}</td><td>${it.mass == null ? '—' : it.mass.toLocaleString('ru-RU')}</td><td>${esc(it.project ?? '—')}</td></tr>`,
         )
         .join('');
       return html.replace('<!--CATALOG_ROWS-->', rows);
+    },
+  };
+}
+
+/**
+ * A page of its own for every tower and product, in three languages (pages/render.ts), with the
+ * sitemap that lists them. Written into dist by the build; the dev server renders them on request.
+ */
+function productPages(): Plugin {
+  const root = new URL('./', import.meta.url);
+  const make = () => {
+    const sheet = stylesheet(root);
+    const face = fonts(root);
+    return { css: face.css + sheet.css, fonts: face.files, built: buildPages(loadCatalog(root), { css: sheet.href }) };
+  };
+  return {
+    name: 'product-pages',
+    generateBundle() {
+      const m = make();
+      for (const [path, html] of m.built.pages) this.emitFile({ type: 'asset', fileName: fileOf(path), source: html });
+      this.emitFile({ type: 'asset', fileName: 'p/page.css', source: m.css });
+      for (const f of m.fonts) this.emitFile({ type: 'asset', fileName: `p/fonts/${f.name}`, source: readFileSync(f.from) });
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: m.built.sitemap });
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = decodeURIComponent((req.url ?? '').split(/[?#]/)[0]).replace(/\/+$/, '');
+        if (!/^\/((kk|en)\/)?(opora|izdelie|katalog)\b|^\/p\/|^\/sitemap\.xml$/.test(path)) return next();
+        const m = make(); // rebuilt on each request, so edits to the data or the templates show at once
+        const font = path.startsWith('/p/fonts/') ? m.fonts.find(f => `/p/fonts/${f.name}` === path) : null;
+        const body = path === '/p/page.css' ? m.css : path === '/sitemap.xml' ? m.built.sitemap : font ? readFileSync(font.from) : m.built.pages.get(path);
+        if (body == null) return next();
+        res.setHeader('Content-Type', path.endsWith('.css') ? 'text/css; charset=utf-8' : path.endsWith('.xml') ? 'application/xml; charset=utf-8' : font ? 'font/woff2' : 'text/html; charset=utf-8');
+        res.end(body);
+      });
     },
   };
 }
@@ -81,7 +117,7 @@ function assistantApi(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: [catalogTable(), assistantApi(mode)],
+  plugins: [catalogTable(), productPages(), assistantApi(mode)],
   build: {
     target: 'es2020',
     assetsInlineLimit: 2048,

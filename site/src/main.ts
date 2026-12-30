@@ -4,11 +4,12 @@ import { initHero } from './hero/hero';
 import { initWires } from './ui/wires';
 import { initHeader, initCursor, initWords, initCounters, initSynergy, initFilm, initProducts } from './ui/sections';
 import { initZinc } from './ui/zinc';
-import { initForm } from './ui/form';
+import { initForm, prefillRequest } from './ui/form';
 import { initSeason } from './season/season';
 import { $, whenNear } from './core/env';
+import { scrollToEl } from './core/smooth';
 import { initAssistant } from './assistant/launcher';
-import { lang, loadData, loadUi, switchLang, translateDom, type SiteLang } from './i18n/i18n';
+import { lang, loadData, loadUi, switchLang, t, translateDom, type SiteLang } from './i18n/i18n';
 
 document.documentElement.classList.remove('no-js');
 const hash = location.hash;
@@ -20,6 +21,28 @@ function initLang() {
     b.setAttribute('aria-pressed', String(to === lang));
     b.addEventListener('click', () => switchLang(to));
   }
+  // links to the product pages lead to the page in the visitor's language
+  if (lang !== 'ru') for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-lp]')) a.href = `/${lang}${a.dataset.lp}`;
+}
+
+/**
+ * "Запросить расчёт" on a product page links here as /?request=<mark>&kind=opora#request: the
+ * mark goes into the request form, the address is cleaned and the page is taken to the form.
+ */
+function requestFromLink() {
+  const q = new URLSearchParams(location.search);
+  const raw = q.get('request');
+  if (raw == null) return;
+  const kind = q.get('kind');
+  q.delete('request');
+  q.delete('kind');
+  history.replaceState(history.state, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
+  const mark = raw.replace(/[^\p{L}\p{N} .,+\-/()]/gu, '').trim().slice(0, 60);
+  if (!mark) return;
+  prefillRequest([mark], kind === 'izdelie' ? t('Изделия') : t('Опоры'));
+  const go = () => scrollToEl('#request');
+  if (document.readyState === 'complete') requestAnimationFrame(go);
+  else window.addEventListener('load', () => requestAnimationFrame(go), { once: true });
 }
 
 async function start() {
@@ -85,6 +108,7 @@ function boot() {
   });
   whenNear($('[data-exp]')!, () => import('./ui/map').then(m => m.initMap()), '600px');
   initForm();
+  requestFromLink();
   initWires();
   initCursor();
   initSeason();

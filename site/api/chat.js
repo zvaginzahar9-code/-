@@ -40812,6 +40812,15 @@ const siteParts = [
 		"text": "БИН 250840001017",
 		"sel": ".ftr__col > p",
 		"n": 4
+	},
+	{
+		"id": "contacts-5",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "Каталог Весь каталог списком",
+		"sel": ".ftr__col > p",
+		"n": 5
 	}
 ];
 new Map(siteParts.map((p) => [p.id, p]));

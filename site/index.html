@@ -11,19 +11,8 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://energoconstruction.vercel.app/" />
   <link rel="canonical" href="https://energoconstruction.vercel.app/" />
-  <script>
-    // the page opens in the visitor's language: Russian text stays hidden until it is swapped (src/i18n)
-    (function () {
-      var l = new URLSearchParams(location.search).get('lang');
-      try { l = l || localStorage.getItem('lang'); } catch (e) {}
-      if (l === 'kk' || l === 'en') {
-        var h = document.documentElement;
-        h.lang = l;
-        h.classList.add('i18n-wait');
-        setTimeout(function () { h.classList.remove('i18n-wait'); }, 4000);
-      }
-    })();
-  </script>
+  <!-- the page opens in the visitor's language: Russian text stays hidden until it is swapped (src/i18n); a file, as the CSP allows no inline script -->
+  <script src="/lang.js"></script>
   <style>.i18n-wait body { visibility: hidden; }</style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231C2226'/%3E%3Cpath d='M11 28 16 4l5 24M12.5 20h7M13.5 14h5M8 12h16' stroke='%23F5C400' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
 </head>
@@ -380,6 +369,7 @@
       <p><span class="ftr__k">Телефон</span><a href="tel:+77776846070">+7 777 684 60 70</a></p>
       <p><span class="ftr__k">Директор</span>Ларионов А.В.</p>
       <p><span class="ftr__k">БИН</span>250840001017</p>
+      <p><span class="ftr__k">Каталог</span><a href="/katalog" data-lp="/katalog">Весь каталог списком</a></p>
     </div>
     <p class="ftr__word" aria-hidden="true" data-word-mark>Энергоконструкция</p>
   </footer>

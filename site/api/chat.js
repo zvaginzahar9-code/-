@@ -40821,6 +40821,15 @@ const siteParts = [
 		"text": "Каталог Весь каталог списком",
 		"sel": ".ftr__col > p",
 		"n": 5
+	},
+	{
+		"id": "contacts-6",
+		"anchor": "contacts",
+		"section": "Контакты",
+		"heading": "Контакты",
+		"text": "Группа Входит в группу компаний ELTO",
+		"sel": ".ftr__col > p",
+		"n": 6
 	}
 ];
 new Map(siteParts.map((p) => [p.id, p]));

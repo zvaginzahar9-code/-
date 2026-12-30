@@ -21,6 +21,9 @@ const LANG_LABEL: Record<Lang, string> = { ru: 'RU', kk: 'KZ', en: 'EN' };
 const LANG_NAME: Record<Lang, string> = { ru: 'Русский', kk: 'Қазақша', en: 'English' };
 const OG_LOCALE: Record<Lang, string> = { ru: 'ru_RU', kk: 'kk_KZ', en: 'en_US' };
 const PHONE = '+77776846070';
+/** ELTO — материнская компания группы: её сайт и метки перехода с наших страниц. */
+const ELTO = 'https://elto-v3.vercel.app';
+const eltoLink = (lang: Lang) => `${ELTO}/${lang}?utm_source=energoconstruction&utm_medium=referral&utm_campaign=group`;
 const PHONE_SHOWN = '+7 777 684 60 70';
 const ADDRESS = 'Казахстан, Карагандинская область, город Караганда, район Әлихан Бөкейхан, учётный квартал 018, здание 20, офис 35, почтовый индекс 100012';
 
@@ -125,6 +128,7 @@ const ldJson = (o: object) => JSON.stringify(o).replace(/</g, '\\u003c');
 function organization(tr: Tr) {
   return {
     '@type': 'Organization', '@id': `${SITE}/#org`, name: tr.t('ТОО «Энергоконструкция»'), url: `${SITE}/`, telephone: PHONE,
+    parentOrganization: { '@type': 'Organization', name: 'ТОО «Энергосистемы ЭЛТО»', alternateName: 'ELTO', url: ELTO },
     address: { '@type': 'PostalAddress', addressCountry: 'KZ', addressRegion: 'Карагандинская область', addressLocality: 'Караганда', postalCode: '100012' },
   };
 }
@@ -200,6 +204,7 @@ ${f.body}
       <p><span>${esc(tr.t('Директор'))}</span>${lang === 'en' ? 'A. V. Larionov' : 'Ларионов А.В.'}</p>
       <p><span>${esc(tr.t('БИН'))}</span>250840001017</p>
       <p><a href="${catalogPath(lang)}">${esc(tr.t('Весь каталог'))}</a></p>
+      <p><a href="${esc(eltoLink(lang))}" target="_blank" rel="noopener">${esc(tr.t('Входит в группу компаний ELTO'))}</a></p>
     </div>
   </footer>
 </body>

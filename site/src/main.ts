@@ -23,8 +23,6 @@ function initLang() {
   }
   // links to the product pages lead to the page in the visitor's language
   if (lang !== 'ru') for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-lp]')) a.href = `/${lang}${a.dataset.lp}`;
-  // the ELTO site (the parent company) in the same language
-  if (lang !== 'ru') for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-elto]')) a.href = a.href.replace('/ru?', `/${lang}?`);
 }
 
 /**

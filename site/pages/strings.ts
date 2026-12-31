@@ -39,5 +39,4 @@ export const PAGE_TEXT: Record<string, { kk: string; en: string }> = {
   'Директор': { kk: 'Директор', en: 'Director' },
   'БИН': { kk: 'БСН', en: 'BIN' },
   'Язык страницы': { kk: 'Беттің тілі', en: 'Page language' },
-  'Входит в группу компаний ELTO': { kk: 'ELTO компаниялар тобына кіреді', en: 'Part of the ELTO group of companies' },
 };

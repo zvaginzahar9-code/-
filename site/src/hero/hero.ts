@@ -1,82 +1,13 @@
-import { gsap, ScrollTrigger } from '../core/smooth';
+import { ScrollTrigger, gsap } from '../core/smooth';
 import { $, $$, isNarrow, reducedMotion, idle, clamp } from '../core/env';
-import { buildTower, elevationPath, DEFAULT_TOWER, halfWidth } from '../tower/model';
+import { drawPoster, heroLayout, heroPoster, introEnds, type HeroLayout } from './poster';
 import { t } from '../i18n/i18n';
 
-export interface HeroLayout {
-  w: number;
-  h: number;
-  /** px per metre */
-  scale: number;
-  /** tower axis x, ground y (px, stage coordinates) */
-  axisX: number;
-  groundY: number;
-}
+export type { HeroLayout } from './poster';
 
 const PHASES = () => [t('КМД'), t('Сборка'), t('Цинкование'), t('Линия')];
 /** progress boundaries of the four phases */
 export const PHASE_AT = [0, 0.2, 0.55, 0.78, 1];
-
-export function heroLayout(stage: HTMLElement): HeroLayout {
-  const w = stage.clientWidth;
-  const h = stage.clientHeight;
-  const narrow = isNarrow();
-  // phone: the title owns the top ~42% of the screen, the tower stands below it
-  const towerPx = narrow ? h * 0.36 : h * 0.74;
-  const scale = towerPx / DEFAULT_TOWER.height;
-  return {
-    w,
-    h,
-    scale,
-    axisX: narrow ? w * 0.62 : w * 0.66,
-    groundY: narrow ? h * 0.8 : h * 0.9,
-  };
-}
-
-const SVGNS = 'http://www.w3.org/2000/svg';
-
-function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, parent?: Element) {
-  const n = document.createElementNS(SVGNS, tag);
-  for (const k in attrs) n.setAttribute(k, String(attrs[k]));
-  parent?.appendChild(n);
-  return n;
-}
-
-/** Elevation drawing with dimension lines; doubles as the no-WebGL fallback. */
-function drawPoster(svg: SVGSVGElement, L: HeroLayout) {
-  svg.innerHTML = '';
-  svg.setAttribute('viewBox', `0 0 ${L.w} ${L.h}`);
-  const members = buildTower(DEFAULT_TOWER, isNarrow() ? 0.85 : 1);
-  const g = el('g', { class: 'members' }, svg);
-  // one path per height band so the intro can draw bottom → top
-  const bands = 14;
-  for (let b = 0; b < bands; b++) {
-    const part = members.filter(m => m.order >= b / bands && m.order < (b + 1) / bands + (b === bands - 1 ? 1 : 0));
-    el('path', { d: elevationPath(part, L.scale, L.axisX, L.groundY), 'data-band': b }, g);
-  }
-  // dimension lines (labels only, as on a typical drawing — the tower is a generic illustration)
-  const dims = el('g', { class: 'dims' }, svg);
-  const H = DEFAULT_TOWER.height * L.scale;
-  const left = L.axisX - (halfWidth(DEFAULT_TOWER, 0) + 4.2) * L.scale;
-  const dl = (d: string) => el('path', { d, class: 'dimline' }, dims);
-  dl(`M${left} ${L.groundY}V${L.groundY - H}M${left - 6} ${L.groundY}h12M${left - 6} ${L.groundY - H}h12`);
-  dl(`M${left + 6} ${L.groundY - H}H${L.axisX - 4}`);
-  const t1 = el('text', { x: left - 12, y: L.groundY - H / 2, 'text-anchor': 'middle', transform: `rotate(-90 ${left - 12} ${L.groundY - H / 2})` }, dims);
-  t1.textContent = 'H';
-  const armY = L.groundY - DEFAULT_TOWER.arms[0].y * L.scale;
-  const left2 = left + 22;
-  dl(`M${left2} ${L.groundY}V${armY}M${left2 - 5} ${armY}h10M${left2 + 6} ${armY}H${L.axisX - halfWidth(DEFAULT_TOWER, DEFAULT_TOWER.arms[0].y) * L.scale - 4}`);
-  const t2 = el('text', { x: left2 - 9, y: L.groundY - (L.groundY - armY) / 2, 'text-anchor': 'middle', transform: `rotate(-90 ${left2 - 9} ${L.groundY - (L.groundY - armY) / 2})` }, dims);
-  t2.textContent = 'h';
-  const bw = halfWidth(DEFAULT_TOWER, 0) * L.scale;
-  const by = L.groundY + 22;
-  dl(`M${L.axisX - bw} ${L.groundY + 4}V${by + 6}M${L.axisX + bw} ${L.groundY + 4}V${by + 6}M${L.axisX - bw} ${by}H${L.axisX + bw}`);
-  const t3 = el('text', { x: L.axisX, y: by + 16, 'text-anchor': 'middle' }, dims);
-  t3.textContent = 'L';
-  // ground line
-  el('path', { d: `M${L.axisX - 220} ${L.groundY}H${L.axisX + 220}`, class: 'dimline' }, dims);
-  return { members: g, dims };
-}
 
 export function initHero() {
   const hero = $('[data-hero]');
@@ -90,24 +21,17 @@ export function initHero() {
   const copy = $('.hero__copy', hero!)!;
   if (!hero) return;
 
-  let layout = heroLayout(stage);
-  let poster = drawPoster(svg, layout);
+  // the drawing is already on the page and drawing itself (./poster, in the entry chunk);
+  // the title lines rise by CSS from the first paint (main.css, "Hero intro")
+  let layout = heroPoster?.layout ?? heroLayout(stage);
+  let poster = heroPoster?.poster ?? drawPoster(svg, layout);
   let progress = 0;
   let scene: { setProgress(p: number): void; resize(L: HeroLayout): void } | null = null;
-
-  // page-load moment: the drawing draws itself, title lines rise
-  const paths = $$<SVGPathElement>('path', poster.members);
-  if (!reducedMotion) {
-    paths.forEach(p => {
-      const len = p.getTotalLength();
-      p.style.strokeDasharray = `${len}`;
-      p.style.strokeDashoffset = `${len}`;
-    });
-    gsap.to(paths, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.inOut', stagger: 0.035 });
-    gsap.from(poster.dims, { opacity: 0, duration: 0.6, delay: 0.7 });
-    gsap.from($$('.hero__title .line > span'), { yPercent: 110, duration: 0.9, ease: 'expo.out', stagger: 0.06 });
-    gsap.from(['.hero__owner', '.hero__range', '.hero__lead', '.hero__phases', '.stamp'], { opacity: 0, y: 12, duration: 0.6, ease: 'power3.out', stagger: 0.05, delay: 0.25 });
-  }
+  // The scene is built ahead of the first scroll, but at the very top it has nothing to show yet
+  // (its blueprint lines draw with the scroll): the finished SVG drawing stays there, and the 3D
+  // takes over as soon as the visitor starts scrolling — and gives the drawing back at the top.
+  let glReady = false;
+  const syncGl = () => hero.classList.toggle('is-gl', glReady && (reducedMotion || progress > 0.01));
 
   const setPhase = (p: number) => {
     let i = 0;
@@ -131,6 +55,7 @@ export function initHero() {
       onUpdate: self => {
         progress = self.progress;
         setPhase(progress);
+        syncGl();
         scene?.setProgress(progress);
       },
     });
@@ -148,21 +73,30 @@ export function initHero() {
     }
   })();
   if (gl) {
-    // Phase 1 *is* the drawing, so the SVG carries the first screen on its own.
-    // The 3D scene (shader compile + environment map) starts on the first sign of
-    // intent — scroll, pointer, touch, key — or after the page has been idle a while.
+    // Phase 1 *is* the drawing, so the SVG carries the first screen on its own. The 3D scene
+    // assembles the tower as the visitor scrolls, so it has to be there before the first scroll:
+    // three.js starts downloading at once, and the scene (shader compile + environment map) is
+    // built as soon as the page-load drawing is over — or at the first sign of intent, if that
+    // comes sooner. Waiting for the intent itself left the tower unassembled for seconds.
+    const chunk = import('./scene');
     let started = false;
     const start = async () => {
       if (started) return;
       started = true;
       intents.forEach(ev => window.removeEventListener(ev, start));
-      const { createTowerScene } = await import('./scene');
-      scene = createTowerScene(canvas, layout, () => hero.classList.add('is-gl'), reducedMotion);
+      const { createTowerScene } = await chunk;
+      scene = createTowerScene(canvas, layout, () => {
+        glReady = true;
+        syncGl();
+      }, reducedMotion);
       scene.setProgress(reducedMotion ? 1 : progress);
     };
     const intents = ['scroll', 'wheel', 'pointermove', 'touchstart', 'keydown'];
     intents.forEach(ev => window.addEventListener(ev, start, { passive: true, once: true }));
-    window.addEventListener('load', () => setTimeout(() => idle(start, 2000), 4000));
+    chunk.then(
+      () => setTimeout(() => idle(start, 600), Math.max(0, introEnds - performance.now())),
+      () => (started = true), // no 3D then: the drawing stays
+    );
   }
 
   let rt = 0;

@@ -13,6 +13,38 @@ interface Item { slug: string; mark: string; kv: number; H: number | null; h: nu
 const fmt = (n: number | null) => (n == null ? '—' : String(n).replace('.', ','));
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
+/**
+ * The rest of the page (src/app.ts) is a chunk of its own, imported by the tiny entry that draws the
+ * first screen's tower. Without a hint the browser would learn about it only once the entry has run;
+ * with <link rel="modulepreload" fetchpriority="low"> it downloads alongside the entry, without taking
+ * bandwidth from the stylesheet and the entry that the first paint waits for.
+ */
+function appPreload(): Plugin {
+  return {
+    name: 'app-preload',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const chunks = Object.values(ctx.bundle ?? {}).filter(c => c.type === 'chunk');
+        const app = chunks.find(c => c.type === 'chunk' && c.facadeModuleId?.replace(/\\/g, '/').endsWith('/src/app.ts'));
+        if (!app || app.type !== 'chunk') throw new Error('no chunk for src/app.ts');
+        const byName = new Map(chunks.map(c => [c.fileName, c]));
+        const files = new Set<string>();
+        const walk = (f: string) => {
+          if (files.has(f)) return;
+          files.add(f);
+          const c = byName.get(f);
+          if (c?.type === 'chunk') c.imports.forEach(walk);
+        };
+        walk(app.fileName);
+        const tags = [...files].filter(f => !html.includes(`/${f}"`)).map(f => `<link rel="modulepreload" crossorigin fetchpriority="low" href="./${f}">`).join('');
+        return html.replace(/(<script type="module"[^>]*><\/script>)/, m => m + tags);
+      },
+    },
+  };
+}
+
 /** Bakes the catalog table into the HTML, so it is indexable and works without JS. */
 function catalogTable(): Plugin {
   return {
@@ -117,7 +149,7 @@ function assistantApi(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: [catalogTable(), productPages(), assistantApi(mode)],
+  plugins: [catalogTable(), productPages(), appPreload(), assistantApi(mode)],
   build: {
     target: 'es2020',
     assetsInlineLimit: 2048,
